@@ -11,9 +11,12 @@ import com.example.pettranslator.data.recognition.PetSoundRecognizer
 import com.example.pettranslator.core.DefaultFeatureAccessManager
 import com.example.pettranslator.core.Feature
 import com.example.pettranslator.core.FeatureAccessManager
+import com.example.pettranslator.core.FeatureAttempt
 import com.example.pettranslator.domain.interpretation.PetInterpretationEngine
 import com.example.pettranslator.domain.interpretation.PetInterpretationResult
+import java.io.IOException
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlin.random.Random
 
@@ -34,6 +37,9 @@ data class RecordingUiState(
     val analysisStartedAtNanos: Long = 0L,
     val analysisTargetDurationMs: Long = 0L,
 )
+
+internal enum class RecordingAccessEffect { VipRequired, ReadFailed, SaveFailed }
+
 /** Capture closes/releases the microphone before local inference begins. */
 class RecordingViewModel(
     initialPet: PetType, val scene: PetScene, private val capture: AudioCapture,
@@ -45,6 +51,9 @@ class RecordingViewModel(
         private set
     private val state = MutableStateFlow(RecordingUiState())
     val uiState = state.asStateFlow()
+    private val accessEvents = Channel<RecordingAccessEffect>(Channel.BUFFERED)
+    internal val accessEffects = accessEvents.receiveAsFlow()
+    private var attempt: FeatureAttempt? = null
     private var task: Job? = null
     private var analysisTask: Job? = null
     @Volatile private var foreground = false
@@ -62,12 +71,16 @@ class RecordingViewModel(
     }
     fun start() {
         if (!foreground || task?.isActive == true || analysisTask?.isActive == true || state.value.phase in blockedStartPhases) return
-        capture.discard()
+        val previous = state.value
         val token = ++generation
         state.value = RecordingUiState(phase = RecordingPhase.STARTING)
         task = viewModelScope.launch {
+            var started = false
             var delivered = false
             try {
+                if (!reserveAttempt(token, previous)) return@launch
+                capture.discard()
+                started = true
                 val result = capture.record { frame ->
                     if (token == generation && foreground) state.update { old ->
                         if (token != generation || !foreground || old.phase !in setOf(RecordingPhase.STARTING, RecordingPhase.RECORDING)) old
@@ -87,7 +100,10 @@ class RecordingViewModel(
                 if (token == generation) state.value = RecordingUiState(phase = RecordingPhase.ERROR,
                     message = (error as? CaptureException)?.message ?: "录音保存失败，请稍后重试")
             } finally {
-                if (!delivered) capture.discard()
+                if (!delivered) {
+                    if (token == generation) releaseAttempt()
+                    if (started) capture.discard()
+                }
             }
         }
     }
@@ -98,6 +114,7 @@ class RecordingViewModel(
     }
     fun cancel(message: String? = null) {
         val token = ++generation
+        releaseAttempt()
         capture.discard()
         val previous = task
         if (previous?.isActive == true) {
@@ -126,20 +143,29 @@ class RecordingViewModel(
     /** Re-evaluates cached, choice-independent model output; no second inference is run. */
     fun switchPetAndRejudge() {
         if (state.value.phase != RecordingPhase.PET_MISMATCH) return
-        val raw = state.value.rawRecognition ?: return
-        pet = if (pet == PetType.Cat) PetType.Dog else PetType.Cat
+        val previous = state.value
+        val raw = previous.rawRecognition ?: return
         val token = generation
         val session = newAnalysisSession()
         state.update { it.copy(phase = RecordingPhase.ANALYZING, analysisStep = 2,
             analysisStartedAtNanos = session.first, analysisTargetDurationMs = session.second,
             recognition = null, interpretation = null, message = null) }
-        analysisTask = viewModelScope.launch { applyDecision(raw, pet, token) }
+        analysisTask = viewModelScope.launch {
+            if (!reserveAttempt(token, previous)) return@launch
+            pet = if (pet == PetType.Cat) PetType.Dog else PetType.Cat
+            applyDecision(raw, pet, token)
+        }
     }
 
+    internal suspend fun isRecordingEligible(): Boolean =
+        featureAccessManager.isEligible(Feature.RecordingTranslation)
+
     /** Starts a fresh capture only after the shared feature gate allows it. */
-    fun prepareAnotherRecording(): Boolean {
-        if (!featureAccessManager.canAccess(Feature.RecordingTranslation)) return false
+    suspend fun prepareAnotherRecording(): Boolean {
+        val token = generation
+        if (!isRecordingEligible() || token != generation) return false
         generation++
+        releaseAttempt()
         analysisTask?.cancel()
         task?.cancel()
         capture.discard()
@@ -149,16 +175,34 @@ class RecordingViewModel(
 
     fun retryAnalysis() {
         if (state.value.phase != RecordingPhase.ANALYSIS_ERROR || analysisTask?.isActive == true) return
-        val audio = state.value.audio ?: return
-        val token = generation
-        state.value = state.value.copy(phase = RecordingPhase.ANALYZING, analysisStep = 0,
-            message = null, recognition = null, interpretation = null)
-        analyze(audio, token)
+        val previous = state.value
+        val audio = previous.audio ?: return
+        analyze(audio, generation, previous)
+    }
+
+    internal fun resultDisplayed(result: PetInterpretationResult) {
+        val current = state.value
+        if (current.phase != RecordingPhase.SUCCESS || current.interpretation !== result) return
+        val completed = attempt ?: return
+        attempt = null
+        // A result already on screen remains chargeable even if the user immediately leaves it.
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                try {
+                    if (!completed.complete()) accessEvents.trySend(RecordingAccessEffect.SaveFailed)
+                } catch (_: IOException) {
+                    accessEvents.trySend(RecordingAccessEffect.SaveFailed)
+                } finally {
+                    completed.cancel()
+                }
+            }
+        }
     }
 
     fun leave() {
         foreground = false
         generation++
+        releaseAttempt()
         analysisTask?.cancel()
         capture.discard()
         val previous = task
@@ -167,15 +211,45 @@ class RecordingViewModel(
     }
     override fun onCleared() { leave() }
     private val activePhases = setOf(RecordingPhase.STARTING, RecordingPhase.RECORDING, RecordingPhase.STOPPING)
-    private val blockedStartPhases = activePhases + RecordingPhase.ANALYZING
+    private val blockedStartPhases = activePhases + setOf(RecordingPhase.ANALYZING, RecordingPhase.SUCCESS, RecordingPhase.UNCERTAIN)
 
-    private fun analyze(audio: RecordedAudio, token: Int) {
+    private suspend fun reserveAttempt(token: Int, previous: RecordingUiState): Boolean {
+        val opened = try {
+            featureAccessManager.startAttempt(Feature.RecordingTranslation)
+        } catch (_: IOException) {
+            if (token == generation) {
+                state.value = previous
+                accessEvents.trySend(RecordingAccessEffect.ReadFailed)
+            }
+            return false
+        }
+        if (token != generation) {
+            opened?.cancel()
+            return false
+        }
+        if (opened == null) {
+            state.value = previous
+            accessEvents.trySend(RecordingAccessEffect.VipRequired)
+            return false
+        }
+        attempt = opened
+        return true
+    }
+
+    private fun releaseAttempt() {
+        attempt?.cancel()
+        attempt = null
+    }
+
+    private fun analyze(audio: RecordedAudio, token: Int, retrying: RecordingUiState? = null) {
         analysisTask?.cancel()
         val session = newAnalysisSession()
         state.update { it.copy(phase = RecordingPhase.ANALYZING, analysisStep = 0,
-            analysisStartedAtNanos = session.first, analysisTargetDurationMs = session.second) }
+            analysisStartedAtNanos = session.first, analysisTargetDurationMs = session.second,
+            message = null, recognition = null, interpretation = null) }
         analysisTask = viewModelScope.launch {
             try {
+                if (retrying != null && !reserveAttempt(token, retrying)) return@launch
                 val raw = recognizer.infer(audio)
                 if (token == generation) {
                     // Audio preparation and model inference have now both returned successfully.
@@ -186,8 +260,11 @@ class RecordingViewModel(
                 throw error
             } catch (error: Exception) {
                 Log.w("PetRecognition", "Local YAMNet analysis failed (${error.javaClass.simpleName})", error)
-                if (token == generation) state.update {
-                    it.copy(phase = RecordingPhase.ANALYSIS_ERROR, message = "声音分析失败，请重试", recognition = null)
+                if (token == generation) {
+                    releaseAttempt()
+                    state.update {
+                        it.copy(phase = RecordingPhase.ANALYSIS_ERROR, message = "声音分析失败，请重试", recognition = null)
+                    }
                 }
             }
         }
@@ -207,8 +284,11 @@ class RecordingViewModel(
                 val elapsedMs = (System.nanoTime() - current.analysisStartedAtNanos).coerceAtLeast(0L) / 1_000_000L
                 delay((current.analysisTargetDurationMs - elapsedMs).coerceAtLeast(0L))
             }
-            if (token == generation) state.update { it.copy(phase = phase, recognition = result,
-                rawRecognition = raw, interpretation = null, analysisStep = 2, message = null) }
+            if (token == generation) {
+                releaseAttempt()
+                state.update { it.copy(phase = phase, recognition = result,
+                    rawRecognition = raw, interpretation = null, analysisStep = 2, message = null) }
+            }
             return
         }
 
@@ -230,6 +310,7 @@ class RecordingViewModel(
             delay(remaining)
         }
         if (token != generation) return
+        if (interpretation == null) releaseAttempt()
         val message = if (finalPhase == RecordingPhase.ANALYSIS_ERROR) "趣味解读暂时无法生成，请重试" else null
         state.update { it.copy(phase = finalPhase, recognition = result, rawRecognition = raw,
             interpretation = interpretation, analysisStep = if (interpretation != null) 4 else 3, message = message) }

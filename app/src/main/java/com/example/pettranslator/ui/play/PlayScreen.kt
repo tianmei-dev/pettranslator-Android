@@ -47,6 +47,14 @@ private val FunPink = Color(0xFFF66CB8)
 private class PreviewRequest(val sound: PetFunSoundItem)
 
 @Composable fun PlayScreen(onVoiceTalk: () -> Unit = {}) {
+    PlayScreen(onVoiceTalk, canPreview = { true }, onVipRequired = {})
+}
+
+@Composable fun PlayScreen(
+    onVoiceTalk: () -> Unit,
+    canPreview: (String) -> Boolean,
+    onVipRequired: () -> Unit,
+) {
     var pet by rememberSaveable { mutableStateOf(PetType.Cat) }
     var highlighted by remember { mutableStateOf<String?>(null) }
     var playingPreview by remember { mutableStateOf<String?>(null) }
@@ -72,6 +80,10 @@ private class PreviewRequest(val sound: PetFunSoundItem)
     }
     fun preview(sound: PetFunSoundItem) {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (!canPreview(sound.id)) {
+            onVipRequired()
+            return
+        }
         // Repeated requests for the same active button keep its current playback.
         if (previewRequests.value?.sound?.id == sound.id) return
         highlighted = sound.id

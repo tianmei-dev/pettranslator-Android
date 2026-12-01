@@ -27,9 +27,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.*
-import com.example.pettranslator.core.DefaultFeatureAccessManager
+import com.example.pettranslator.core.BuildVipStatus
 import com.example.pettranslator.core.FeatureAccessManager
 import com.example.pettranslator.core.Feature
+import com.example.pettranslator.data.AndroidFeatureAccess
 import com.example.pettranslator.privacy.PrivacyGate
 import com.example.pettranslator.domain.*
 import com.example.pettranslator.ui.home.*
@@ -43,45 +44,68 @@ import com.example.pettranslator.ui.profile.ProfileScreen
 import com.example.pettranslator.ui.profile.ProfileRoutes
 import com.example.pettranslator.ui.profile.PermissionDetailsScreen
 import com.example.pettranslator.ui.profile.LegalDocumentScreen
+import com.example.pettranslator.ui.profile.LegalDocument
 import com.example.pettranslator.ui.profile.AboutScreen
 import com.example.pettranslator.ui.profile.ProfileSettingsRoutes
 import com.example.pettranslator.ui.theme.*
+import java.io.IOException
+import kotlinx.coroutines.launch
 
 /** Injectable recording entry; the default opens the full-screen recording destination. */
 fun interface RecordingEntry { suspend fun open(pet: PetType, scene: PetScene) }
 private const val VoiceTalkDestination = "voice-talk"
+private const val VipDestination = "vip"
 private enum class Tab(val route: String, val title: String, val icon: ImageVector) {
     Home("home", "首页", Icons.Default.Home), Play("play", "逗宠", Icons.Default.Favorite), Profile("profile", "我的", Icons.Default.Person)
 }
 @Composable fun PetTranslatorApp(preferences: PetPreferences, recordingEntry: RecordingEntry? = null,
+    featureAccess: FeatureAccessManager? = null,
     onRevokeConsent: () -> Unit = {}) {
     val controller = rememberNavController()
     val entry by controller.currentBackStackEntryAsState()
     val snackbar = remember { SnackbarHostState() }
     val recording = entry?.destination?.route?.startsWith("recording/") == true
     val voiceTalk = entry?.destination?.route == VoiceTalkDestination
+    val vip = entry?.destination?.route == VipDestination
     val profileDetail = entry?.destination?.route == ProfileRoutes.Permissions ||
         entry?.destination?.route == ProfileRoutes.Document || entry?.destination?.route == ProfileSettingsRoutes.About
     val appContext = LocalContext.current.applicationContext
+    val access = featureAccess ?: remember(appContext) { AndroidFeatureAccess.get(appContext) }
+    val scope = rememberCoroutineScope()
+    val onVipRequired: () -> Unit = {
+        controller.navigate(VipDestination) { launchSingleTop = true }
+    }
+    suspend fun checkAccess(feature: Feature): Boolean? = try {
+        access.isEligible(feature)
+    } catch (_: IOException) {
+        scope.launch { snackbar.showSnackbar("暂时无法读取使用权益，请稍后重试") }
+        null
+    }
     val model: HomeViewModel = viewModel(factory = viewModelFactory { initializer {
-        HomeViewModel(preferences, FeatureAccessManager { feature ->
-            PrivacyGate.isGranted() && DefaultFeatureAccessManager().canAccess(feature)
-        }, createSavedStateHandle())
+        HomeViewModel(preferences, FeatureAccessManager { PrivacyGate.isGranted() }, createSavedStateHandle())
     } })
     val state by model.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(model, recordingEntry) {
+    LaunchedEffect(model, recordingEntry, access) {
         model.effects.collect { effect -> when (effect) {
             is HomeEffect.Message -> snackbar.showSnackbar(effect.text)
-            is HomeEffect.OpenRecording -> if (!PrivacyGate.isGranted()) Unit else if (recordingEntry != null) recordingEntry.open(effect.pet, effect.scene) else if (controller.currentDestination?.route == Tab.Home.route) {
-                val destination: RecordingEntry = RecordingEntry { pet, scene ->
-                    controller.navigate("recording/${pet.name}/${scene.name}") { launchSingleTop = true }
+            is HomeEffect.OpenRecording -> {
+                if (!PrivacyGate.isGranted() || controller.currentDestination?.route != Tab.Home.route) return@collect
+                val allowed = checkAccess(Feature.RecordingTranslation) ?: return@collect
+                if (!PrivacyGate.isGranted() || controller.currentDestination?.route != Tab.Home.route) return@collect
+                if (!allowed) onVipRequired()
+                else if (recordingEntry != null) recordingEntry.open(effect.pet, effect.scene)
+                else {
+                    controller.navigate("recording/${effect.pet.name}/${effect.scene.name}") { launchSingleTop = true }
                 }
-                destination.open(effect.pet, effect.scene)
             }
         } }
     }
-    Scaffold(containerColor = Blush, contentWindowInsets = if (recording || voiceTalk || profileDetail) WindowInsets.safeDrawing else WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal), snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
-        if (!recording && !voiceTalk && !profileDetail) Column {
+    Scaffold(containerColor = Blush, contentWindowInsets = when {
+        vip -> WindowInsets(0, 0, 0, 0)
+        recording || voiceTalk || profileDetail -> WindowInsets.safeDrawing
+        else -> WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    }, snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
+        if (!recording && !voiceTalk && !profileDetail && !vip) Column {
             if (entry?.destination?.route == Tab.Home.route) HomeRecordActionBar(state.ready, model::startRecording)
             Surface(color = Color.White) {
             Row(Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
@@ -114,36 +138,54 @@ private enum class Tab(val route: String, val title: String, val icon: ImageVect
                 val scene = PetScene.entries.firstOrNull { it.name == recordingEntry.arguments?.getString("scene") } ?: PetScene.Unknown
                 val recordingModel: RecordingViewModel = viewModel(viewModelStoreOwner = recordingEntry,
                     factory = viewModelFactory { initializer {
-                        RecordingViewModel(pet, scene, AndroidPcmRecorder(appContext), YamnetRuntime.get(appContext))
+                        RecordingViewModel(pet, scene, AndroidPcmRecorder(appContext), YamnetRuntime.get(appContext),
+                            featureAccessManager = access)
                     } })
                 RecordingRoute(recordingModel, onBack = { controller.popBackStack() }, onHome = {
                     controller.popBackStack(Tab.Home.route, inclusive = false)
-                })
+                }, onVipRequired = onVipRequired)
             }
             composable(Tab.Play.route) {
                 PlayScreen(onVoiceTalk = {
-                    if (PrivacyGate.isGranted() && DefaultFeatureAccessManager().canAccess(Feature.HumanVoice)) {
-                        controller.navigate(VoiceTalkDestination) { launchSingleTop = true }
+                    scope.launch {
+                        if (!PrivacyGate.isGranted() || controller.currentDestination?.route != Tab.Play.route) return@launch
+                        val allowed = checkAccess(Feature.HumanVoice) ?: return@launch
+                        if (!PrivacyGate.isGranted() || controller.currentDestination?.route != Tab.Play.route) return@launch
+                        if (allowed) controller.navigate(VoiceTalkDestination) { launchSingleTop = true }
+                        else onVipRequired()
                     }
-                })
+                }, canPreview = access::canPreview, onVipRequired = onVipRequired)
             }
             composable(VoiceTalkDestination) { voiceEntry ->
                 val voiceModel: VoiceTalkViewModel = viewModel(viewModelStoreOwner = voiceEntry,
                     factory = viewModelFactory { initializer {
                         VoiceTalkViewModel(preferences, AndroidPcmRecorder(appContext),
+                            featureAccessManager = access,
                             audit = { Log.i("VoiceTalkCapture", it) },
                             analyzer = PcmVoiceFeatureAnalyzer(),
                             soundLibrary = AssetVoiceSoundLibrary(appContext),
                             player = AndroidVoiceSequencePlayer(appContext))
                     } })
-                VoiceTalkRoute(voiceModel, onBack = { controller.popBackStack() })
+                VoiceTalkRoute(voiceModel, onVipRequired = onVipRequired, onBack = { controller.popBackStack() })
             }
             composable(Tab.Profile.route) {
                 ProfileScreen(onPermissions = { controller.navigate(ProfileRoutes.Permissions) { launchSingleTop = true } },
                     onDocument = { document -> controller.navigate(ProfileRoutes.document(document)) { launchSingleTop = true } },
                     onRevokeConsent = onRevokeConsent,
                     onAbout = { controller.navigate(ProfileSettingsRoutes.About) { launchSingleTop = true } },
+                    onVip = onVipRequired,
                     onBack = { controller.popBackStack() })
+            }
+            composable(VipDestination) {
+                val isVip by BuildVipStatus.isActive.collectAsStateWithLifecycle()
+                VipPurchaseScreen(
+                    isVip = isVip,
+                    debugOverride = BuildVipStatus.debugOverride,
+                    onBack = { controller.popBackStack() },
+                    onPrivacyPolicy = {
+                        controller.navigate(ProfileRoutes.document(LegalDocument.PrivacyPolicy)) { launchSingleTop = true }
+                    },
+                )
             }
             composable(ProfileRoutes.Permissions) { PermissionDetailsScreen { controller.popBackStack() } }
             composable(ProfileSettingsRoutes.About) { AboutScreen { controller.popBackStack() } }

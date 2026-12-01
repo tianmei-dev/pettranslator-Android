@@ -66,6 +66,7 @@ import com.example.pettranslator.R
 import com.example.pettranslator.domain.PetType
 import com.example.pettranslator.privacy.PrivacyGate
 import com.example.pettranslator.ui.theme.PetTranslatorTheme
+import java.io.IOException
 import kotlinx.coroutines.launch
 
 internal val VoiceInk = Color(0xFF57457E)
@@ -75,7 +76,7 @@ internal val VoicePink = Color(0xFFFA72C1)
 
 /** The parent navigation Scaffold owns system insets. This route adds none. */
 @Composable
-fun VoiceTalkRoute(model: VoiceTalkViewModel, onBack: () -> Unit) {
+fun VoiceTalkRoute(model: VoiceTalkViewModel, onVipRequired: () -> Unit = {}, onBack: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val windowInfo = LocalWindowInfo.current
@@ -85,9 +86,11 @@ fun VoiceTalkRoute(model: VoiceTalkViewModel, onBack: () -> Unit) {
     val latestState by rememberUpdatedState(state)
     val latestPet by rememberUpdatedState(pet)
     val latestBack by rememberUpdatedState(onBack)
+    val latestVipRequired by rememberUpdatedState(onVipRequired)
     val scope = rememberCoroutineScope()
     var exiting by remember { mutableStateOf(false) }
     var requestingPermission by remember { mutableStateOf(false) }
+    var checkingAccess by remember { mutableStateOf(false) }
     var permissionClickPending by remember { mutableStateOf(false) }
     var pendingStartAfterGrant by remember { mutableStateOf(false) }
     var permanentDenial by rememberSaveable { mutableStateOf(false) }
@@ -95,10 +98,12 @@ fun VoiceTalkRoute(model: VoiceTalkViewModel, onBack: () -> Unit) {
     fun permissionGranted() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
 
+    fun isResumedAndFocused() = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+        windowInfo.isWindowFocused
+
     fun startWhileResumed() {
         if (!exiting && latestPet != null && !latestState.petChanging && PrivacyGate.isGranted() &&
-            permissionGranted() && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-            windowInfo.isWindowFocused) {
+            permissionGranted() && isResumedAndFocused()) {
             pendingStartAfterGrant = false
             permanentDenial = false
             model.foreground(true)
@@ -123,6 +128,36 @@ fun VoiceTalkRoute(model: VoiceTalkViewModel, onBack: () -> Unit) {
                 } ?: false
                 model.permissionDenied(permanentDenial)
             }
+        }
+    }
+
+    fun requestRecordingAccess(onAllowed: () -> Unit) {
+        if (checkingAccess || requestingPermission || exiting || latestPet == null ||
+            latestState.petChanging || !isResumedAndFocused()) return
+        if (!PrivacyGate.isGranted()) {
+            Toast.makeText(context, "请先同意隐私政策", Toast.LENGTH_SHORT).show()
+            return
+        }
+        checkingAccess = true
+        scope.launch {
+            try {
+                val allowed = model.isNewRecordingAllowed()
+                if (!exiting && isResumedAndFocused() && PrivacyGate.isGranted()) {
+                    if (allowed) onAllowed() else latestVipRequired()
+                }
+            } catch (_: IOException) {
+                if (!exiting && isResumedAndFocused()) {
+                    Toast.makeText(context, "暂时无法读取使用权益，请稍后重试", Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                checkingAccess = false
+            }
+        }
+    }
+
+    LaunchedEffect(model) {
+        model.vipRequired.collect {
+            if (!exiting && isResumedAndFocused() && PrivacyGate.isGranted()) latestVipRequired()
         }
     }
 
@@ -177,16 +212,13 @@ fun VoiceTalkRoute(model: VoiceTalkViewModel, onBack: () -> Unit) {
     BackHandler(onBack = leave)
 
     VoiceTalkScreen(
-        state = state.copy(petChanging = state.petChanging || requestingPermission || exiting),
+        state = state.copy(petChanging = state.petChanging || requestingPermission || checkingAccess || exiting),
         pet = pet,
         onPet = model::selectPet,
         onRecord = {
-            if (!requestingPermission && !exiting && pet != null && !state.petChanging) {
-                if (!PrivacyGate.isGranted()) {
-                    Toast.makeText(context, "请先同意隐私政策", Toast.LENGTH_SHORT).show()
-                } else if (permissionGranted()) {
-                    startWhileResumed()
-                } else if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && windowInfo.isWindowFocused) {
+            requestRecordingAccess {
+                if (permissionGranted()) startWhileResumed()
+                else {
                     permissionClickPending = true
                     requestingPermission = true
                     launcher.launch(Manifest.permission.RECORD_AUDIO)
@@ -195,10 +227,12 @@ fun VoiceTalkRoute(model: VoiceTalkViewModel, onBack: () -> Unit) {
         },
         onStop = model::stop,
         onReset = {
-            if (!exiting) {
+            val reset = {
                 permanentDenial = false
                 model.reset()
             }
+            if (latestState.phase == VoiceTalkPhase.RESULT) requestRecordingAccess(reset)
+            else if (!exiting) reset()
         },
         onBack = leave,
         onSettings = if (!permanentDenial) null else ({

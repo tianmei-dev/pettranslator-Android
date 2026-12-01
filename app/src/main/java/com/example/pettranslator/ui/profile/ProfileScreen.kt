@@ -64,6 +64,7 @@ fun ProfileScreen(
     onDocument: (LegalDocument) -> Unit = {},
     onRevokeConsent: () -> Unit = {},
     onAbout: () -> Unit = {},
+    onVip: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -81,7 +82,7 @@ fun ProfileScreen(
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ProfileIdentity { dialogEntry = "立即登录" }
-                ProfileMembership { dialogEntry = "开通会员" }
+                ProfileMembership(onVip ?: { dialogEntry = "开通会员" })
                 ProfileCard(Modifier.testTag("profile_privacy_card")) {
                     ProfileSectionTitle("隐私设置", Icons.Default.Lock)
                     PrivacyMenus.forEachIndexed { index, (title, icon) ->

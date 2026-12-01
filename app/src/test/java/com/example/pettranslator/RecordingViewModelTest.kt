@@ -1,5 +1,8 @@
 package com.example.pettranslator
 
+import com.example.pettranslator.core.Feature
+import com.example.pettranslator.core.FeatureAccessManager
+import com.example.pettranslator.core.FeatureAttempt
 import com.example.pettranslator.domain.*
 import com.example.pettranslator.domain.recording.*
 import com.example.pettranslator.domain.recognition.*
@@ -27,6 +30,42 @@ class RecordingViewModelTest {
         override fun stop() { stops++ }
         override fun discard() { discards++ }
     }
+
+    private class MeteredAccess : FeatureAccessManager {
+        var reserved = false
+            private set
+        var completions = 0
+            private set
+        private var used = false
+
+        override fun canAccess(feature: Feature) = !used && !reserved
+
+        override suspend fun startAttempt(feature: Feature): FeatureAttempt? {
+            assertEquals(Feature.RecordingTranslation, feature)
+            if (!canAccess(feature)) return null
+            reserved = true
+            return object : FeatureAttempt {
+                private var live = true
+
+                override suspend fun complete(): Boolean {
+                    check(live)
+                    completions++
+                    yield()
+                    live = false
+                    used = true
+                    reserved = false
+                    return true
+                }
+
+                override fun cancel() {
+                    if (!live) return
+                    live = false
+                    reserved = false
+                }
+            }
+        }
+    }
+
     private fun rawDog(): YamnetRawResult {
         val labels = List(521) { "class-$it" }.toMutableList().apply { this[70] = "Bark"; this[76] = "Cat" }
         val scores = FloatArray(521).apply { this[70] = .8f; this[76] = .05f }
@@ -45,7 +84,7 @@ class RecordingViewModelTest {
             val recognizer = FakeRecognizer(rawDog().copy(quality = rawDog().quality.copy(rmsDbfs = -90.0)))
             var accessChecks = 0
             val model = RecordingViewModel(PetType.Dog, PetScene.Play, capture, recognizer,
-                featureAccessManager = com.example.pettranslator.core.FeatureAccessManager { accessChecks++; false })
+                featureAccessManager = FeatureAccessManager { ++accessChecks == 1 })
             model.foreground(true); model.start(); runCurrent(); model.stop()
             capture.result.complete(audio()); runCurrent()
             assertEquals(RecordingPhase.ANALYZING, model.uiState.value.phase)
@@ -57,7 +96,7 @@ class RecordingViewModelTest {
             model.compositionDisposed(); model.foreground(true)
             assertEquals(RecordingPhase.UNCERTAIN, model.uiState.value.phase)
             assertFalse(model.prepareAnotherRecording())
-            assertEquals(1, accessChecks)
+            assertEquals(2, accessChecks)
             model.dismissUncertain(); val discards = capture.discards
             model.dismissUncertain(); model.foreground(false); model.foreground(true)
             advanceUntilIdle()
@@ -66,8 +105,79 @@ class RecordingViewModelTest {
             assertEquals(discards, capture.discards)
             assertEquals(1, capture.starts)
             assertEquals(1, recognizer.calls)
-            assertEquals(1, accessChecks)
+            assertEquals(2, accessChecks)
             model.leave()
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun displayingSuccessCommitsOnceEvenIfUserImmediatelyLeavesAndSwitchesSpecies() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val access = MeteredAccess()
+            val capture = ControlledCapture()
+            val model = RecordingViewModel(PetType.Dog, PetScene.Play, capture, FakeRecognizer(rawDog()),
+                featureAccessManager = access)
+            model.foreground(true)
+            model.start()
+            runCurrent()
+            capture.result.complete(audio())
+            advanceUntilIdle()
+
+            val result = checkNotNull(model.uiState.value.interpretation)
+            assertTrue(access.reserved)
+            assertEquals(0, access.completions)
+            model.resultDisplayed(result)
+            model.resultDisplayed(result)
+            model.leave()
+            advanceUntilIdle()
+            assertEquals(1, access.completions)
+            assertFalse(access.reserved)
+
+            val nextCapture = ControlledCapture()
+            val cat = RecordingViewModel(PetType.Cat, PetScene.Play, nextCapture, FakeRecognizer(rawDog()),
+                featureAccessManager = access)
+            cat.foreground(true)
+            cat.start()
+            advanceUntilIdle()
+            assertEquals(0, nextCapture.starts)
+            assertEquals(RecordingPhase.READY, cat.uiState.value.phase)
+            cat.leave()
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun cancellationMismatchAndUnshownResultReleaseWithoutConsuming() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val access = MeteredAccess()
+            val capture = ControlledCapture()
+            val model = RecordingViewModel(PetType.Cat, PetScene.Play, capture, FakeRecognizer(rawDog()),
+                featureAccessManager = access)
+            model.permissionDenied(true)
+            assertFalse(access.reserved)
+            model.foreground(true)
+            model.start()
+            runCurrent()
+            assertTrue(access.reserved)
+            model.cancel()
+            runCurrent()
+            assertFalse(access.reserved)
+
+            model.start()
+            runCurrent()
+            capture.result.complete(audio())
+            advanceUntilIdle()
+            assertEquals(RecordingPhase.PET_MISMATCH, model.uiState.value.phase)
+            assertFalse(access.reserved)
+            model.switchPetAndRejudge()
+            advanceUntilIdle()
+            assertEquals(RecordingPhase.SUCCESS, model.uiState.value.phase)
+            assertTrue(access.reserved)
+            val result = checkNotNull(model.uiState.value.interpretation)
+            model.leave()
+            model.resultDisplayed(result)
+            advanceUntilIdle()
+            assertEquals(0, access.completions)
+            assertTrue(access.canAccess(Feature.RecordingTranslation))
         } finally { Dispatchers.resetMain() }
     }
 

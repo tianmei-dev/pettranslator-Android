@@ -5,6 +5,9 @@ import com.example.pettranslator.audio.PetSoundAsset
 import com.example.pettranslator.audio.PetSoundCatalog
 import com.example.pettranslator.core.Feature
 import com.example.pettranslator.core.FeatureAccessManager
+import com.example.pettranslator.core.FreeUsageStore
+import com.example.pettranslator.core.LocalFeatureAccessManager
+import com.example.pettranslator.core.VipStatusProvider
 import com.example.pettranslator.domain.PetPreferences
 import com.example.pettranslator.domain.PetType
 import com.example.pettranslator.domain.recording.AudioCapture
@@ -278,9 +281,12 @@ class VoiceTalkViewModelTest {
             suppliedFeatures = VoiceFeatures(1_000L, 0L, 0f, 0f, 0, emptyList(),
                 valid = false, invalidReason = "没有足够的声音，请重新录制")
         }
-        withVoice(analyzer = analyzer) { fixture ->
+        val usage = FakeUsageStore()
+        withVoice(analyzer = analyzer, access = voiceAccess(usage)) { fixture ->
             completeRecording(fixture)
 
+            assertTrue(usage.writes.isEmpty())
+            assertTrue(fixture.model.isNewRecordingAllowed())
             assertEquals(VoiceTalkPhase.ERROR, fixture.model.uiState.value.phase)
             assertTrue(fixture.model.uiState.value.message.orEmpty().contains("没有足够"))
             assertNull(fixture.model.uiState.value.result)
@@ -290,12 +296,15 @@ class VoiceTalkViewModelTest {
     }
 
     @Test fun missingDeveloperAssetsReportsNotReadyBeforeOpeningMicrophone() = runTest {
-        withVoice(sounds = emptyList()) { fixture ->
+        val usage = FakeUsageStore()
+        withVoice(sounds = emptyList(), access = voiceAccess(usage)) { fixture ->
             runCurrent()
             fixture.model.foreground(true)
             fixture.model.start()
             advanceUntilIdle()
 
+            assertTrue(usage.writes.isEmpty())
+            assertTrue(fixture.model.isNewRecordingAllowed())
             assertEquals(VoiceTalkPhase.ERROR, fixture.model.uiState.value.phase)
             assertTrue(fixture.model.uiState.value.message.orEmpty().contains("音源尚未就绪"))
             assertEquals(0, fixture.capture.starts)
@@ -311,7 +320,8 @@ class VoiceTalkViewModelTest {
             analysisBarrier = analysisRelease
             cleanupBarrier = consumerFinally
         }
-        withVoice(analyzer = analyzer) { fixture ->
+        val usage = FakeUsageStore()
+        withVoice(analyzer = analyzer, access = voiceAccess(usage)) { fixture ->
             startRecording(fixture)
             fixture.model.stop()
             fixture.capture.result.complete(captureMetadata(1_000L))
@@ -333,6 +343,8 @@ class VoiceTalkViewModelTest {
             consumerFinally.complete(Unit)
             leaving.join()
             runCurrent()
+            assertTrue(usage.writes.isEmpty())
+            assertTrue(fixture.model.isNewRecordingAllowed())
             assertTrue(analyzer.finished)
             assertEquals(1, fixture.capture.discards)
             assertEquals(VoiceTalkPhase.READY, fixture.model.uiState.value.phase)
@@ -340,10 +352,15 @@ class VoiceTalkViewModelTest {
         }
     }
 
-    @Test fun replayReusesTheSameSequenceWithoutAnalyzingOrSelectingAgain() = runTest {
-        withVoice(initialPet = PetType.Cat) { fixture ->
+    @Test fun replayKeepsTheSameSequenceAfterHumanVoiceFreeUseIsConsumed() = runTest {
+        val usage = FakeUsageStore()
+        withVoice(initialPet = PetType.Cat, access = voiceAccess(usage)) { fixture ->
+            assertTrue(fixture.model.isNewRecordingAllowed())
             completeRecording(fixture)
             val first = checkNotNull(fixture.model.uiState.value.result)
+            assertFalse(fixture.model.isNewRecordingAllowed())
+            assertSame(first, fixture.model.uiState.value.result)
+            assertEquals(listOf(Feature.HumanVoice), usage.writes)
             assertEquals(PetType.Cat, first.pet)
             assertTrue(first.items.all { it.asset.petType == PetType.Cat })
 
@@ -356,6 +373,7 @@ class VoiceTalkViewModelTest {
             assertSame(first, fixture.player.played[0])
             assertSame(first, fixture.player.played[1])
             assertSame(first, fixture.model.uiState.value.result)
+            assertEquals(listOf(Feature.HumanVoice), usage.writes)
         }
     }
 
@@ -497,6 +515,23 @@ class VoiceTalkViewModelTest {
         val analyzer: FakeAnalyzer,
         val player: FakePlayer,
     )
+
+    private fun TestScope.voiceAccess(usage: FakeUsageStore): FeatureAccessManager =
+        LocalFeatureAccessManager(usage, object : VipStatusProvider {
+            override val isActive = MutableStateFlow(false)
+        }, backgroundScope)
+
+    private class FakeUsageStore : FreeUsageStore {
+        val writes = mutableListOf<Feature>()
+        override val used = MutableStateFlow(emptySet<Feature>())
+
+        override suspend fun consume(feature: Feature): Boolean {
+            writes += feature
+            if (feature in used.value) return false
+            used.value = used.value + feature
+            return true
+        }
+    }
 
     private class FakePreferences(initial: PetType) : PetPreferences {
         override val petType = MutableStateFlow(initial)

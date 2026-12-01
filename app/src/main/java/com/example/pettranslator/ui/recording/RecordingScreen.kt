@@ -52,18 +52,52 @@ import com.example.pettranslator.ui.theme.*
 import com.example.pettranslator.ui.analysis.AnalysisScreen
 import com.example.pettranslator.ui.result.InterpretationResultScreen
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.Locale
 
 @Composable
-fun RecordingRoute(model: RecordingViewModel, onBack: () -> Unit, onHome: () -> Unit = onBack) {
+fun RecordingRoute(
+    model: RecordingViewModel,
+    onBack: () -> Unit,
+    onHome: () -> Unit = onBack,
+    onVipRequired: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val activity = context as Activity
     val owner = LocalLifecycleOwner.current
     val windowInfo = LocalWindowInfo.current
     val focused = windowInfo.isWindowFocused
+    val scope = rememberCoroutineScope()
+    val vipPrompt by rememberUpdatedState(onVipRequired)
     var pendingStart by remember { mutableStateOf(false) }
     var requestingPermission by remember { mutableStateOf(false) }
+    var checkingAccess by remember { mutableStateOf(false) }
     var exiting by remember { mutableStateOf(false) }
+
+    fun showVip() {
+        if (!exiting) vipPrompt?.invoke() ?: scopeSnackbar(context, "当前暂不可使用")
+    }
+    fun checkAccess(action: suspend () -> Boolean) {
+        if (checkingAccess || exiting) return
+        checkingAccess = true
+        scope.launch {
+            try { if (!action()) showVip() }
+            catch (_: IOException) { if (!exiting) scopeSnackbar(context, "暂时无法读取免费权益，请稍后重试") }
+            finally { checkingAccess = false }
+        }
+    }
+    val prepareAgain: () -> Unit = { checkAccess { model.prepareAnotherRecording() } }
+    LaunchedEffect(model) {
+        model.accessEffects.collect { effect ->
+            when (effect) {
+                RecordingAccessEffect.VipRequired -> showVip()
+                RecordingAccessEffect.ReadFailed -> if (!exiting) scopeSnackbar(context, "暂时无法读取免费权益，请稍后重试")
+                RecordingAccessEffect.SaveFailed -> if (!exiting) scopeSnackbar(context, "免费权益暂时无法保存")
+            }
+        }
+    }
+
     fun granted() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     fun resumeIfVisible() {
         val visible = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && windowInfo.isWindowFocused
@@ -97,6 +131,7 @@ fun RecordingRoute(model: RecordingViewModel, onBack: () -> Unit, onHome: () -> 
         onDispose { pendingStart = false; owner.lifecycle.removeObserver(observer); model.compositionDisposed() }
     }
     val state by model.uiState.collectAsStateWithLifecycle()
+    val result = state.interpretation
     val leave: () -> Unit = {
         if (!exiting) { exiting = true; pendingStart = false; model.leave(); onBack() }
     }
@@ -104,25 +139,34 @@ fun RecordingRoute(model: RecordingViewModel, onBack: () -> Unit, onHome: () -> 
     when {
         state.phase == RecordingPhase.ANALYZING -> AnalysisScreen(model.pet, state.analysisStep,
             state.analysisStartedAtNanos, state.analysisTargetDurationMs, onBack = leave)
-        state.phase == RecordingPhase.SUCCESS && state.interpretation != null -> InterpretationResultScreen(
-            result = state.interpretation!!, onBack = leave, onHome = { if (!exiting) { exiting = true; model.leave(); onHome() } },
-            onAgain = { if (model.prepareAnotherRecording()) Unit else scopeSnackbar(context, "当前暂不可使用") },
-        )
+        state.phase == RecordingPhase.SUCCESS && result != null -> {
+            InterpretationResultScreen(
+                result = result, onBack = leave, onHome = { if (!exiting) { exiting = true; model.leave(); onHome() } },
+                onAgain = prepareAgain,
+            )
+            if (focused) SideEffect { model.resultDisplayed(result) }
+        }
         state.phase in setOf(RecordingPhase.PET_MISMATCH, RecordingPhase.ANALYSIS_ERROR) -> AnalysisOutcomeScreen(
             pet = model.pet, phase = state.phase, message = state.message,
             onBack = leave, onHome = { if (!exiting) { exiting = true; model.leave(); onHome() } },
-            onAgain = { if (model.prepareAnotherRecording()) Unit else scopeSnackbar(context, "当前暂不可使用") },
+            onAgain = prepareAgain,
             onSwitch = model::switchPetAndRejudge, onRetry = model::retryAnalysis,
         )
         else -> RecordingScreen(model.pet, model.scene,
             if (state.phase == RecordingPhase.UNCERTAIN) RecordingUiState() else state, onBack = leave, onStart = {
-        if (!requestingPermission && !exiting) {
-            if (granted()) {
-                pendingStart = true
-                resumeIfVisible()
-            } else {
-                requestingPermission = true
-                launcher.launch(Manifest.permission.RECORD_AUDIO)
+        if (!requestingPermission) {
+            checkAccess {
+                val allowed = model.isRecordingEligible()
+                if (allowed && !exiting) {
+                    if (granted()) {
+                        pendingStart = true
+                        resumeIfVisible()
+                    } else {
+                        requestingPermission = true
+                        launcher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+                allowed
             }
         }
     }, onStop = model::stop, onCancel = { model.cancel() }, onSettings = {
@@ -131,9 +175,7 @@ fun RecordingRoute(model: RecordingViewModel, onBack: () -> Unit, onHome: () -> 
     }, onSwitchPet = model::switchPetAndRejudge, onRetryAnalysis = model::retryAnalysis)
     }
     if (state.phase == RecordingPhase.UNCERTAIN) {
-        UncertainRecordingSheet(pet = model.pet, onDismiss = model::dismissUncertain, onAgain = {
-            if (!model.prepareAnotherRecording()) scopeSnackbar(context, "当前暂不可使用")
-        })
+        UncertainRecordingSheet(pet = model.pet, onDismiss = model::dismissUncertain, onAgain = prepareAgain)
     }
 }
 

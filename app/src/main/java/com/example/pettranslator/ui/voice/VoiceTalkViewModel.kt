@@ -6,6 +6,7 @@ import com.example.pettranslator.audio.PetSoundCatalog
 import com.example.pettranslator.core.DefaultFeatureAccessManager
 import com.example.pettranslator.core.Feature
 import com.example.pettranslator.core.FeatureAccessManager
+import com.example.pettranslator.core.FeatureAttempt
 import com.example.pettranslator.domain.PetPreferences
 import com.example.pettranslator.domain.PetType
 import com.example.pettranslator.domain.recording.AudioCapture
@@ -50,6 +51,8 @@ class VoiceTalkViewModel(
     val uiState: StateFlow<VoiceTalkUiState> = state.asStateFlow()
     private val pet = MutableStateFlow<PetType?>(null)
     val selectedPet: StateFlow<PetType?> = pet.asStateFlow()
+    private val vipRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val vipRequired = vipRequests.asSharedFlow()
     private var inForeground = false
     private var cleared = false
     private var session: CaptureSession? = null
@@ -98,13 +101,14 @@ class VoiceTalkViewModel(
         }
     }
 
+    suspend fun isNewRecordingAllowed() = featureAccessManager.isEligible(Feature.HumanVoice)
+
     fun start() {
         val next = synchronized(actionLock) {
             if (cleared || !inForeground || session != null || playback != null || petChange != null ||
                 state.value.petChanging || state.value.phase !in startPhases) return
             val selected = pet.value ?: return
             if (!PrivacyGate.isGranted()) { state.value = errorState("请先同意隐私政策"); return }
-            if (!featureAccessManager.canAccess(Feature.HumanVoice)) { state.value = errorState("此功能暂不可用"); return }
             CaptureSession(selected).also { current ->
                 state.value = VoiceTalkUiState(VoiceTalkPhase.STARTING)
                 session = current
@@ -126,10 +130,20 @@ class VoiceTalkViewModel(
     }
 
     private suspend fun record(current: CaptureSession) {
+        var attempt: FeatureAttempt? = null
         try {
             PrivacyGate.requireConsent()
-            if (!featureAccessManager.canAccess(Feature.HumanVoice)) throw CaptureException("此功能暂不可用")
             PrivacyGate.trackCurrentJob(currentCoroutineContext().job).use {
+                val entitlement = featureAccessManager.startAttempt(Feature.HumanVoice)
+                if (entitlement == null) {
+                    synchronized(actionLock) {
+                        checkCurrent(current)
+                        current.terminal = errorState("此功能暂不可用")
+                    }
+                    vipRequests.tryEmit(Unit)
+                    return
+                }
+                attempt = entitlement
                 val available = withContext(ioDispatcher) { soundLibrary.available() }
                 val approved = PetSoundCatalog.assets.filter { it.available }
                 if (approved.isEmpty() || available.size != approved.size || available.toSet() != approved.toSet()) {
@@ -155,6 +169,10 @@ class VoiceTalkViewModel(
                     sequence
                 }
                 // recordAndUse has now deleted this session's PCM and released its ownership.
+                currentCoroutineContext().ensureActive()
+                PrivacyGate.requireConsent()
+                synchronized(actionLock) { checkCurrent(current) }
+                if (!entitlement.complete()) throw CaptureException("暂时无法记录使用权益，请稍后重试")
                 synchronized(actionLock) {
                     checkCurrent(current)
                     previousIds[current.pet] = result.audioIds
@@ -169,6 +187,8 @@ class VoiceTalkViewModel(
             synchronized(actionLock) {
                 if (!current.interrupted) current.terminal = errorState(errorMessage(error))
             }
+        } finally {
+            attempt?.cancel()
         }
     }
 
@@ -200,7 +220,7 @@ class VoiceTalkViewModel(
     private fun startPlaybackLocked(sequence: VoicePlaybackSequence) {
         if (cleared || !inForeground || playback != null || session != null || pet.value != sequence.pet) return
         if (!PrivacyGate.isGranted()) { state.value = errorState("请先同意隐私政策"); return }
-        if (!featureAccessManager.canAccess(Feature.HumanVoice)) { state.value = errorState("此功能暂不可用"); return }
+        if (!featureAccessManager.canPlayResult(Feature.HumanVoice)) { state.value = errorState("此功能暂不可用"); return }
         val current = PlaybackSession(sequence)
         playback = current
         state.value = state.value.copy(phase = VoiceTalkPhase.RESULT, result = sequence,

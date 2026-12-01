@@ -23,6 +23,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.pettranslator.audio.PetSoundCatalog
+import com.example.pettranslator.core.DefaultFeatureAccessManager
 import com.example.pettranslator.domain.PetPreferences
 import com.example.pettranslator.domain.PetType
 import com.example.pettranslator.privacy.PrivacyGate
@@ -67,7 +68,9 @@ class PetFunAudioDeviceTest {
                 override val petType = MutableStateFlow(PetType.Cat)
                 override suspend fun setPetType(type: PetType) { petType.value = type }
             }
-            rule.setContent { PetTranslatorTheme { PetTranslatorApp(prefs) } }
+            rule.setContent {
+                PetTranslatorTheme { PetTranslatorApp(prefs, featureAccess = DefaultFeatureAccessManager()) }
+            }
             val audio = rule.activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             note("ROUND_BEGIN device=${android.os.Build.MODEL} media_volume=${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}")
             rule.onNodeWithText("逗宠").performClick()
