@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pettranslator.R
+import com.example.pettranslator.data.membership.MembershipPlanCodes
 import com.example.pettranslator.ui.theme.Blush
 import com.example.pettranslator.ui.theme.Blue
 import com.example.pettranslator.ui.theme.Ink
@@ -63,10 +64,20 @@ private val VipSelectedBorder = Color(0xFFF39AC3)
 private val VipShadow = Color(0xFF9B8CB5).copy(alpha = .30f)
 private val VipCard = RoundedCornerShape(18.dp)
 
-private enum class VipPlan(val title: String, val price: String, val period: String) {
-    Month("月会员", "¥6.9", "30天"),
-    Year("年会员", "¥19.9", "365天"),
-    Lifetime("永久会员", "¥39.9", "永久有效"),
+/**
+ * Client-owned VIP catalog. Prices/period match production pet_translator plans;
+ * [planCode] is reserved for later order creation (not loaded from network in S2.1).
+ */
+private enum class VipPlan(
+    val planCode: String,
+    val title: String,
+    val price: String,
+    val period: String,
+    val priceFen: Int,
+) {
+    Month(MembershipPlanCodes.MONTHLY, "月会员", "¥6.9", "30天", 690),
+    Year(MembershipPlanCodes.YEARLY, "年会员", "¥19.9", "365天", 1990),
+    Lifetime(MembershipPlanCodes.LIFETIME, "永久会员", "¥39.9", "永久有效", 3990),
 }
 
 private enum class VipPayment(val title: String) {
