@@ -220,7 +220,7 @@ class ProfilePrivacyFlowTest {
             assertPlaceholder(rule.onNodeWithTag("profile_login"), "立即登录")
             rule.onNode(hasText("开通会员") and hasClickAction()).performScrollTo().performClick()
             rule.onNodeWithTag("vip_purchase").assertIsDisplayed()
-            rule.onNodeWithText("开通VIP").assertIsDisplayed()
+            rule.onNodeWithTag("vip_hero_image").assertIsDisplayed()
             assertDetailTabsHidden()
             rule.onNodeWithTag("vip_back").performClick()
             rule.onNodeWithTag("vip_purchase").assertDoesNotExist()
