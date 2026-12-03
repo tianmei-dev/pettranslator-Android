@@ -4,10 +4,11 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.pettranslator.core.BuildVipStatus
+import com.example.pettranslator.PetTranslatorApplication
 import com.example.pettranslator.core.Feature
 import com.example.pettranslator.core.FreeUsageStore
 import com.example.pettranslator.core.LocalFeatureAccessManager
+import com.example.pettranslator.core.VipStatusProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,8 +44,16 @@ internal object AndroidFeatureAccess {
     @Volatile private var instance: LocalFeatureAccessManager? = null
 
     fun get(context: Context): LocalFeatureAccessManager = instance ?: synchronized(this) {
-        instance ?: LocalFeatureAccessManager(
-            DataStoreFreeUsage(context), BuildVipStatus, CoroutineScope(SupervisorJob() + Dispatchers.Default),
-        ).also { instance = it }
+        instance ?: create(context.applicationContext).also { instance = it }
+    }
+
+    private fun create(appContext: Context): LocalFeatureAccessManager {
+        val vip: VipStatusProvider = (appContext as? PetTranslatorApplication)?.syncedVipStatus
+            ?: error("SyncedVipStatusProvider requires PetTranslatorApplication")
+        return LocalFeatureAccessManager(
+            DataStoreFreeUsage(appContext),
+            vip,
+            CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
     }
 }

@@ -147,9 +147,9 @@ class VipPurchaseScreenTest {
             rule.onNodeWithText("请先阅读并同意会员服务协议和隐私政策").assertIsDisplayed()
             agreement.performScrollTo().performClick().assertIsOn()
             buy.performScrollTo().performClick()
-            rule.onNodeWithText("支付功能暂未接入").assertIsDisplayed()
+            rule.onNodeWithText("请先登录微信账号后再开通会员").assertIsDisplayed()
             rule.onNodeWithTag("vip_purchase").assertIsDisplayed()
-            Log.i("C22Vip", "PASS agreement gate and unimplemented payment notice")
+            Log.i("C22Vip", "PASS agreement gate and login-required purchase notice")
 
             tapAgreementLink("vip_member_agreement", "《会员服务协议》")
             rule.onNodeWithText("会员服务协议待接入").assertIsDisplayed()

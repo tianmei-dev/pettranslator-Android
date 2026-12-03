@@ -13,7 +13,7 @@ object AuroraHttpClient {
     @Volatile
     private var accessTokenProvider: (() -> String?)? = null
 
-    /** Reserved for later auth; unused in S2.1. */
+    /** Supplies Bearer token for authenticated APIs (e.g. /membership/me). */
     fun setAccessTokenProvider(provider: (() -> String?)?) {
         accessTokenProvider = provider
     }

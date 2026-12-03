@@ -27,7 +27,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.*
-import com.example.pettranslator.core.BuildVipStatus
+import com.example.pettranslator.PetTranslatorApplication
 import com.example.pettranslator.core.FeatureAccessManager
 import com.example.pettranslator.core.Feature
 import com.example.pettranslator.data.AndroidFeatureAccess
@@ -48,6 +48,9 @@ import com.example.pettranslator.ui.profile.LegalDocument
 import com.example.pettranslator.ui.profile.AboutScreen
 import com.example.pettranslator.ui.profile.ProfileSettingsRoutes
 import com.example.pettranslator.ui.theme.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.IOException
 import kotlinx.coroutines.launch
 
@@ -70,8 +73,18 @@ private enum class Tab(val route: String, val title: String, val icon: ImageVect
     val profileDetail = entry?.destination?.route == ProfileRoutes.Permissions ||
         entry?.destination?.route == ProfileRoutes.Document || entry?.destination?.route == ProfileSettingsRoutes.About
     val appContext = LocalContext.current.applicationContext
+    val app = appContext as? PetTranslatorApplication
     val access = featureAccess ?: remember(appContext) { AndroidFeatureAccess.get(appContext) }
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, app) {
+        if (app == null) return@DisposableEffect onDispose { }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) app.onAppResumed()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val onVipRequired: () -> Unit = {
         controller.navigate(VipDestination) { launchSingleTop = true }
     }
@@ -177,14 +190,20 @@ private enum class Tab(val route: String, val title: String, val icon: ImageVect
                     onBack = { controller.popBackStack() })
             }
             composable(VipDestination) {
-                val isVip by BuildVipStatus.isActive.collectAsStateWithLifecycle()
+                val appForVip = LocalContext.current.applicationContext as? PetTranslatorApplication
+                val syncedVip = appForVip?.syncedVipStatus
+                val vipFlow = remember(syncedVip) {
+                    syncedVip?.isActive ?: kotlinx.coroutines.flow.MutableStateFlow(false)
+                }
+                val isVip by vipFlow.collectAsStateWithLifecycle(false)
                 VipPurchaseScreen(
                     isVip = isVip,
-                    debugOverride = BuildVipStatus.debugOverride,
+                    debugOverride = syncedVip?.debugOverride,
                     onBack = { controller.popBackStack() },
                     onPrivacyPolicy = {
                         controller.navigate(ProfileRoutes.document(LegalDocument.PrivacyPolicy)) { launchSingleTop = true }
                     },
+                    purchaseCoordinator = appForVip?.vipPurchaseCoordinator,
                 )
             }
             composable(ProfileRoutes.Permissions) { PermissionDetailsScreen { controller.popBackStack() } }

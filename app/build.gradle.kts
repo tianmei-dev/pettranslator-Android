@@ -6,6 +6,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+/** Empty until a formal PetTranslator WeChat AppID is provisioned. Never use another app's ID. */
+val wechatAppId = providers.gradleProperty("WECHAT_APP_ID")
+    .orElse(providers.environmentVariable("WECHAT_APP_ID"))
+    .orElse("")
+    .get()
+    .trim()
+require(wechatAppId.isEmpty() || wechatAppId.matches(Regex("wx[0-9a-fA-F]{16}"))) {
+    "WECHAT_APP_ID must be empty or a valid WeChat mobile AppID (wx + 16 hexadecimal characters)"
+}
+
 android {
     namespace = "com.example.pettranslator"
     compileSdk = 36
@@ -16,12 +26,25 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "WECHAT_APP_ID", "\"$wechatAppId\"")
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     androidResources { noCompress += "tflite" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 
-    buildTypes { release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
+    buildTypes {
+        debug {
+            buildConfigField("String", "PAYMENT_CASHIER_HOSTS", "\"pok.hzlugun.top\"")
+        }
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            buildConfigField("String", "PAYMENT_CASHIER_HOSTS", "\"pok.hzlugun.top\"")
+        }
+    }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
@@ -38,7 +61,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.1")
     implementation("androidx.navigation:navigation-compose:2.8.9")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.tencent.mm.opensdk:wechat-sdk-android:6.8.40")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

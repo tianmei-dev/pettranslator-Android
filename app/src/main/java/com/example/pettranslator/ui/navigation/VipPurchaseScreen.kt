@@ -1,5 +1,7 @@
 package com.example.pettranslator.ui.navigation
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -46,8 +49,13 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.pettranslator.R
 import com.example.pettranslator.data.membership.MembershipPlanCodes
+import com.example.pettranslator.data.payment.VipPurchaseCoordinator
+import com.example.pettranslator.data.payment.VipPurchaseUiEvent
 import com.example.pettranslator.ui.theme.Blush
 import com.example.pettranslator.ui.theme.Blue
 import com.example.pettranslator.ui.theme.Ink
@@ -66,7 +74,7 @@ private val VipCard = RoundedCornerShape(18.dp)
 
 /**
  * Client-owned VIP catalog. Prices/period match production pet_translator plans;
- * [planCode] is reserved for later order creation (not loaded from network in S2.1).
+ * display stays local; server plans are only used for pre-order consistency checks.
  */
 private enum class VipPlan(
     val planCode: String,
@@ -80,9 +88,9 @@ private enum class VipPlan(
     Lifetime(MembershipPlanCodes.LIFETIME, "永久会员", "¥39.9", "永久有效", 3990),
 }
 
-private enum class VipPayment(val title: String) {
-    WeChat("微信支付"),
-    Alipay("支付宝"),
+private enum class VipPayment(val title: String, val apiValue: String) {
+    WeChat("微信支付", "WECHAT_PAY"),
+    Alipay("支付宝", "ALIPAY"),
 }
 
 @Composable
@@ -91,6 +99,7 @@ internal fun VipPurchaseScreen(
     debugOverride: ((Boolean) -> Unit)?,
     onBack: () -> Unit,
     onPrivacyPolicy: () -> Unit,
+    purchaseCoordinator: VipPurchaseCoordinator? = null,
     modifier: Modifier = Modifier,
 ) {
     var plan by rememberSaveable { mutableStateOf(VipPlan.Year) }
@@ -98,12 +107,52 @@ internal fun VipPurchaseScreen(
     var agreed by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val artwork = painterResource(R.drawable.vip_pets)
     val artworkSize = artwork.intrinsicSize
     val artworkAspectRatio = artworkSize.width / artworkSize.height
     fun showNotice(text: String) {
         snackbar.currentSnackbarData?.dismiss()
         scope.launch { snackbar.showSnackbar(text) }
+    }
+
+    DisposableEffect(lifecycleOwner, purchaseCoordinator) {
+        val coordinator = purchaseCoordinator
+        if (coordinator == null) {
+            return@DisposableEffect onDispose { }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> coordinator.onVisibilityChanged(true)
+                Lifecycle.Event.ON_PAUSE -> coordinator.onVisibilityChanged(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        coordinator.onVisibilityChanged(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            coordinator.onVisibilityChanged(false)
+        }
+    }
+
+    LaunchedEffect(purchaseCoordinator) {
+        val coordinator = purchaseCoordinator ?: return@LaunchedEffect
+        coordinator.events.collect { event ->
+            when (event) {
+                is VipPurchaseUiEvent.Notice -> showNotice(event.message)
+                is VipPurchaseUiEvent.OpenCashier -> {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(event.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }.onFailure {
+                        showNotice("无法打开收银台")
+                    }
+                }
+            }
+        }
     }
 
     Box(
@@ -150,7 +199,19 @@ internal fun VipPurchaseScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     VipPurchaseButton(plan) {
-                        showNotice(if (agreed) "支付功能暂未接入" else "请先阅读并同意会员服务协议和隐私政策")
+                        val coordinator = purchaseCoordinator
+                        if (coordinator == null) {
+                            showNotice(
+                                if (agreed) "请先登录微信账号后再开通会员"
+                                else "请先阅读并同意会员服务协议和隐私政策",
+                            )
+                        } else {
+                            coordinator.requestPurchase(
+                                planCode = plan.planCode,
+                                payChannel = payment.apiValue,
+                                agreementAccepted = agreed,
+                            )
+                        }
                     }
                     VipAgreement(agreed, { agreed = it }, onPrivacyPolicy) {
                         showNotice("会员服务协议待接入")
