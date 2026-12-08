@@ -46,6 +46,10 @@ android {
         }
     }
 }
+// Extract the U-APM crash handler's native libraries in the Debug APK.
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.packaging.jniLibs.useLegacyPackaging.set(true)
+}
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
@@ -64,6 +68,10 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.tencent.mm.opensdk:wechat-sdk-android:6.8.40")
+    // Keep telemetry in Debug until the production privacy disclosure is approved.
+    debugImplementation("com.umeng.umsdk:common:10.0.2")
+    debugImplementation("com.umeng.umsdk:asms:1.8.7.2")
+    debugImplementation("com.umeng.umsdk:apm:2.1.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

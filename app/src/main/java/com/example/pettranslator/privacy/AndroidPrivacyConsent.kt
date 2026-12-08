@@ -51,6 +51,18 @@ class AndroidPrivacyConsent private constructor(context: Context) {
         audit = { Log.i("PrivacyConsent", it) })
     val state = controller.state
 
+    init {
+        scope.launch {
+            state.collect { consent ->
+                when (consent.phase) {
+                    ConsentPhase.Granted -> UmengTelemetry.initialize(context.applicationContext)
+                    ConsentPhase.Revoking -> UmengTelemetry.stopOnWithdrawal()
+                    else -> Unit
+                }
+            }
+        }
+    }
+
     fun attach(activity: Activity) { this.activity = WeakReference(activity) }
     fun initialize() { scope.launch { controller.initialize() } }
     fun agree() { scope.launch { controller.agree() } }

@@ -7,3 +7,8 @@
 -keep class com.tencent.mm.opensdk.** { *; }
 -keep class com.tencent.wxop.** { *; }
 -keep class com.tencent.mm.sdk.** { *; }
+
+# Keep Umeng's repackaged APIs and APM's JNI classes if telemetry is enabled in an obfuscated build.
+# The APM AAR supplies the com.umeng and com.efs consumer rules.
+-keep class org.repackage.** { *; }
+-keep class com.uc.crashsdk.** { *; }
