@@ -47,7 +47,7 @@ interface VoiceSequencePlayer {
 
 object UnavailableVoiceSequencePlayer : VoiceSequencePlayer {
     override suspend fun play(sequence: VoicePlaybackSequence, onProgress: (VoicePlaybackProgress) -> Unit) {
-        throw VoiceConversionException("音源尚未就绪，请使用包含开发音效的Debug版本")
+        throw VoiceConversionException("音源尚未就绪，请稍后重试")
     }
     override fun pause() = Unit
     override fun resume() = Unit
@@ -59,7 +59,7 @@ fun interface VoiceSoundLibrary {
     suspend fun available(): List<PetSoundAsset>
 }
 
-/** Main/Release also compiles: approved candidates exist only in the debug asset source set. */
+/** Loads approved pet clips from packaged `assets/pet_audio/`. */
 class AssetVoiceSoundLibrary(context: Context) : VoiceSoundLibrary {
     private val sounds = AssetPetSoundLibrary(context)
     override suspend fun available(): List<PetSoundAsset> = sounds.available()
@@ -214,7 +214,7 @@ class AndroidVoiceSequencePlayer(context: Context) : VoiceSequencePlayer {
                     player.setDataSource(file.fileDescriptor, file.startOffset, file.length)
                 }
             } catch (error: Exception) {
-                throw VoiceConversionException("转换音源缺失或不可读取，请使用包含开发音效的Debug版本", error)
+                throw VoiceConversionException("转换音源缺失或不可读取，请稍后重试", error)
             }
             PrivacyGate.withConsent { player.prepareAsync() }
             try {

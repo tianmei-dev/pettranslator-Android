@@ -23,8 +23,8 @@ data class PetSoundAsset(
 
 /**
  * Durations and overlap pairs come from the reviewed B3.2.3 optimization metadata.
- * Availability here permits inclusion in the Debug library; actual playback also
- * requires the matching packaged asset. Release has no pet audio assets.
+ * Catalog entries are playable only when the matching file exists under
+ * `assets/pet_audio/` (packaged in main for Debug and Release).
  */
 object PetSoundCatalog {
     val assets: List<PetSoundAsset> = listOf(

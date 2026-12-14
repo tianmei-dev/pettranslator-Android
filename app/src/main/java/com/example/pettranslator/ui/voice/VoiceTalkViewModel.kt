@@ -147,7 +147,7 @@ class VoiceTalkViewModel(
                 val available = withContext(ioDispatcher) { soundLibrary.available() }
                 val approved = PetSoundCatalog.assets.filter { it.available }
                 if (approved.isEmpty() || available.size != approved.size || available.toSet() != approved.toSet()) {
-                    throw VoiceConversionException("转换音源尚未就绪，请使用包含开发音效的 Debug 版本")
+                    throw VoiceConversionException("转换音源尚未就绪，请稍后重试")
                 }
                 val result = capture.recordAndUse({ frame -> onFrame(current, frame) }) { audio ->
                     currentCoroutineContext().ensureActive()
