@@ -53,10 +53,17 @@ class PetFunAudioDeviceTest {
     )
     private val dogs = listOf(
         Preview("dog_call", "dog_continuous_01"),
-        Preview("dog_sit", "dog_continuous_08"),
-        Preview("dog_paw", "dog_continuous_09"),
-        Preview("dog_praise", "dog_continuous_06"),
-        Preview("dog_meal", "dog_continuous_07"),
+        Preview("dog_sit", "dog_continuous_02"),
+        Preview("dog_paw", "dog_continuous_03"),
+        Preview("dog_praise", "dog_continuous_04"),
+        Preview("dog_meal", "dog_continuous_05"),
+        Preview("dog_who", "dog_continuous_06"),
+        Preview("dog_goaway", "dog_continuous_07"),
+        Preview("dog_hurt", "dog_continuous_08"),
+        Preview("dog_sad", "dog_continuous_09"),
+        Preview("dog_yummy", "dog_continuous_10"),
+        Preview("dog_angry", "dog_continuous_11"),
+        Preview("dog_comfort", "dog_continuous_12"),
     )
 
     @Test fun tenPreviewsPlayCompleteClipsAndReleaseOnSwitchAndExit() {

@@ -232,9 +232,28 @@ private class PreviewRequest(val sound: PetFunSoundItem)
         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             when (sound.icon) {
-                FunSoundIcon.Meal -> Image(painterResource(R.drawable.scene_food), null, Modifier.size(40.dp), contentScale = ContentScale.Fit)
-                FunSoundIcon.Sit, FunSoundIcon.Paw -> Image(painterResource(R.drawable.scene_held), null, Modifier.size(40.dp), contentScale = ContentScale.Fit)
-                else -> Text(if (sound.icon == FunSoundIcon.Call) "📣" else "💗", fontSize = 28.sp, modifier = Modifier.width(40.dp).clearAndSetSemantics {})
+                FunSoundIcon.Meal, FunSoundIcon.Hungry, FunSoundIcon.Yummy -> Image(
+                    painterResource(R.drawable.scene_food), null, Modifier.size(40.dp), contentScale = ContentScale.Fit,
+                )
+                FunSoundIcon.Sit, FunSoundIcon.Paw, FunSoundIcon.PlayWithMe, FunSoundIcon.Comfort -> Image(
+                    painterResource(R.drawable.scene_held), null, Modifier.size(40.dp), contentScale = ContentScale.Fit,
+                )
+                else -> Text(
+                    when (sound.icon) {
+                        FunSoundIcon.Call -> "📣"
+                        FunSoundIcon.Praise -> "💗"
+                        FunSoundIcon.Unhappy, FunSoundIcon.Sad -> "😿"
+                        FunSoundIcon.Confused, FunSoundIcon.Who -> "❔"
+                        FunSoundIcon.Angry -> "😾"
+                        FunSoundIcon.FindMom -> "🏠"
+                        FunSoundIcon.Fight -> "⚡"
+                        FunSoundIcon.GoAway -> "🚫"
+                        FunSoundIcon.Hurt -> "💢"
+                        else -> "💗"
+                    },
+                    fontSize = 28.sp,
+                    modifier = Modifier.width(40.dp).clearAndSetSemantics {},
+                )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(sound.title, color = Ink, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)

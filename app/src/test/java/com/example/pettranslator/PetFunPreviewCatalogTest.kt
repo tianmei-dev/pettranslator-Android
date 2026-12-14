@@ -1,6 +1,5 @@
 package com.example.pettranslator
 
-import com.example.pettranslator.audio.PetClipType
 import com.example.pettranslator.audio.PetSoundCatalog
 import com.example.pettranslator.domain.PetType
 import com.example.pettranslator.ui.play.PetFunPreviewCatalog
@@ -10,19 +9,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PetFunPreviewCatalogTest {
-    @Test fun allTenEntriesHaveDistinctContinuousSoundsForTheirPet() {
+    @Test fun allEntriesHaveDistinctPackagedSoundsForTheirPet() {
         val items = PetType.entries.flatMap(PetFunSoundCatalog::items)
         val assignments = PetFunPreviewCatalog.audioIdsBySoundId
-        assertEquals(10, items.size)
+        assertEquals(12, PetFunSoundCatalog.items(PetType.Cat).size)
+        assertEquals(12, PetFunSoundCatalog.items(PetType.Dog).size)
+        assertEquals(24, items.size)
         assertEquals(items.map { it.id }.toSet(), assignments.keys)
-        assertEquals(10, assignments.values.toSet().size)
+        assertEquals(24, assignments.values.toSet().size)
 
         for (item in items) {
             val audio = PetSoundCatalog.byId.getValue(assignments.getValue(item.id))
             assertEquals(item.petType, audio.petType)
-            assertEquals(PetClipType.CONTINUOUS, audio.clipType)
             assertTrue(audio.available)
-            assertTrue(audio.durationMs in 1_000L..9_000L)
+            assertTrue(audio.durationMs in 1_000L..20_000L)
             assertTrue(audio.overlaps.none { it in assignments.values })
         }
     }

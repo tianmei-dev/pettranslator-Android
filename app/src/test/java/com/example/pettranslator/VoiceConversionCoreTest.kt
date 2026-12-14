@@ -96,8 +96,9 @@ class VoiceConversionCoreTest {
         val ordinary = selector.select(features(), PetType.Cat, assets)
         val varied = selector.select(features(variation = 1.2f), PetType.Cat, assets)
         assertEquals(listOf("cat_single_01"), ordinary.audioIds)
-        assertEquals(listOf("cat_single_04"), varied.audioIds)
-        assertEquals(listOf("cat_single_04"),
+        // Target ~1400ms after variation / longer active; closest registered single is 06 (1396ms).
+        assertEquals(listOf("cat_single_06"), varied.audioIds)
+        assertEquals(listOf("cat_single_06"),
             selector.select(features(active = 1_000), PetType.Cat, assets).audioIds)
     }
 
@@ -123,12 +124,12 @@ class VoiceConversionCoreTest {
         assertEquals(original, selector.select(features(), PetType.Cat, assets.reversed()))
     }
 
-    @Test fun shortDogFallsBackToOneShortContinuousSoundWhenSinglesAreAbsent() {
+    @Test fun shortDogPrefersSingleSoundsWhenPresent() {
         val accent = selector.select(features(total = 1_000, active = 250), PetType.Dog, assets)
-        assertEquals(listOf("dog_continuous_03"), accent.audioIds)
-        assertEquals(1_210L, accent.estimatedDurationMs)
-        assertEquals(PetClipType.CONTINUOUS, accent.items.single().asset.clipType)
-        assertEquals(listOf("dog_continuous_01"),
+        assertEquals(listOf("dog_single_09"), accent.audioIds)
+        assertEquals(937L, accent.estimatedDurationMs)
+        assertEquals(PetClipType.SINGLE, accent.items.single().asset.clipType)
+        assertEquals(listOf("dog_single_01"),
             selector.select(features(total = 2_000, active = 900), PetType.Dog, assets).audioIds)
     }
 
@@ -136,8 +137,9 @@ class VoiceConversionCoreTest {
         val long = features(total = 6_000, active = 3_000, variation = 1.1f)
         val first = selector.select(long, PetType.Dog, assets)
         val next = selector.select(long, PetType.Dog, assets, first.audioIds)
-        assertEquals(listOf("dog_continuous_08"), first.audioIds)
-        assertEquals(listOf("dog_continuous_07"), next.audioIds)
+        // Closest continuous to ~6000ms is 11 (6034); next distinct is 08 (6510).
+        assertEquals(listOf("dog_continuous_11"), first.audioIds)
+        assertEquals(listOf("dog_continuous_08"), next.audioIds)
         assertTrue(listOf(first, next).all { result ->
             result.items.single().asset.let { it.petType == PetType.Dog && it.clipType == PetClipType.CONTINUOUS }
         })
@@ -146,7 +148,7 @@ class VoiceConversionCoreTest {
     @Test fun excludesEveryUnapprovedSourceAndNeverCrossesPetBoundaries() {
         val excluded = listOf(
             PetSoundCatalog.byId.getValue("cat_single_01").copy(audioId = "cat_single_99"),
-            PetSoundCatalog.byId.getValue("dog_continuous_03").copy(audioId = "dog_continuous_99"),
+            PetSoundCatalog.byId.getValue("dog_single_03").copy(audioId = "dog_single_99"),
             PetSoundCatalog.byId.getValue("cat_single_02").copy(available = false),
         )
         assertThrows(IllegalStateException::class.java) { selector.select(features(), PetType.Cat, excluded) }
@@ -184,7 +186,7 @@ class VoiceConversionCoreTest {
         val first = PetSoundCatalog.byId.getValue("cat_single_01")
         val second = PetSoundCatalog.byId.getValue("cat_single_02")
         val parent = PetSoundCatalog.byId.getValue("cat_continuous_02")
-        val dog = PetSoundCatalog.byId.getValue("dog_continuous_03")
+        val dog = PetSoundCatalog.byId.getValue("dog_single_03")
         val sequence = VoicePlaybackSequence(PetType.Cat,
             listOf(VoiceSequenceItem(first, 150), VoiceSequenceItem(second)))
         assertEquals(listOf("cat_single_01", "cat_single_02"), sequence.audioIds)
