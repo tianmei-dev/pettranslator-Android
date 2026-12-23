@@ -71,9 +71,7 @@ class HomeVisualEvidenceTest {
         org.junit.Assert.assertTrue("Fixed actions must sit outside scrolling content", actions.top >= viewport.bottom)
         org.junit.Assert.assertTrue("Actions must not cover scenes", actions.top >= scenes.bottom)
         val context = instrumentation.targetContext
-        val artwork = rule.onNodeWithTag("home_cloud_artwork").getUnclippedBoundsInRoot()
-        val cloudSource = HomeArtworkAudit.alphaBounds(context, R.drawable.pastel_cloud_pet_app_frame)
-        val cloudOutline = HomeArtworkAudit.cloudOutline(artwork, cloudSource)
+        val cloudOutline = rule.onNodeWithTag("home_cloud_artwork").getUnclippedBoundsInRoot()
         val viewportWidth = (viewport.right - viewport.left).value
         val outlineWidthRatio = (cloudOutline.right - cloudOutline.left).value / viewportWidth
         val recordTop = rule.onNodeWithTag("home_record").getUnclippedBoundsInRoot().top
@@ -92,9 +90,7 @@ class HomeVisualEvidenceTest {
         File(folder, "anchor-metrics.txt").writeText("device=${Build.MODEL}\n$anchorMetrics")
         val visualMetrics = StringBuilder().apply {
             appendLine("device=${Build.MODEL}, fontScale=${context.resources.configuration.fontScale}, referenceDevice=$referenceDevice")
-            appendLine("Cloud metrics use source alpha >= 240, excluding faint transparent glow.")
-            appendLine("cloudAlphaSource=$cloudSource")
-            appendLine("cloudArtwork=$artwork")
+            appendLine("Cloud metrics use the Compose path bounds, excluding the outer glow.")
             appendLine("cloudOpaqueOutline=$cloudOutline")
             appendLine("cloudOpaqueWidthRatio=$outlineWidthRatio")
             appendLine("cloudOpaqueToRecordGap=$outlineToRecordGap")
@@ -172,7 +168,7 @@ class HomeVisualEvidenceTest {
                     visible.top >= decoration.top - .5.dp && visible.bottom <= decoration.bottom + .5.dp)
             PetScene.entries.forEach { scene ->
                 val area = rule.onNodeWithTag("scene_${scene.name}").getUnclippedBoundsInRoot()
-                org.junit.Assert.assertFalse("Visible $pet pixels must keep 4dp clear of ${scene.name}'s circular outline",
+                org.junit.Assert.assertFalse("Visible $pet pixels must keep 4dp clear of ${scene.name}'s cloud touch area",
                     HomeArtworkAudit.visiblePixelsOverlapButtonOutline(context, resource, image, area))
             }
             HomeAnchorAudit.assertOrbit(cloudBounds, decoration, sceneBounds)

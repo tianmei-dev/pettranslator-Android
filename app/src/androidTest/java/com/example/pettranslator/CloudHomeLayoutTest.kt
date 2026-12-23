@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Region
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
@@ -15,6 +18,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -32,6 +37,7 @@ import com.example.pettranslator.domain.PetType
 import com.example.pettranslator.ui.home.HomeRecordActionBar
 import com.example.pettranslator.ui.home.HomeScreen
 import com.example.pettranslator.ui.home.HomeUiState
+import com.example.pettranslator.ui.home.scenePath
 import com.example.pettranslator.ui.theme.PetTranslatorTheme
 import java.io.File
 import kotlin.math.abs
@@ -210,13 +216,19 @@ class CloudHomeLayoutTest {
         assertTrue("The shared pet switch must not cover the scene title", toggle.bottom <= title.top)
     }
 
-    private fun verifyCircleHitAreas(areas: Map<PetScene, DpRect>) {
+    private fun verifyCloudHitAreas(areas: Map<PetScene, DpRect>) {
         areas.forEach { (scene, area) ->
             val width = area.right - area.left
             val height = area.bottom - area.top
-            assertTrue("$scene must keep its square hit area around the cloud outline: $area",
-                abs(width.value - height.value) <= 1f)
-            assertTrue("$scene must keep a usable touch target", width >= 48.dp)
+            assertTrue("$scene must keep a usable touch target", width >= 48.dp && height >= 48.dp)
+            if (height <= 80.dp) {
+                assertTrue("$scene should have a wide cloud silhouette: $area", width > height * 1.2f)
+            }
+            rule.onNodeWithText(scene.title).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
+                val results = mutableListOf<TextLayoutResult>()
+                action(results)
+                assertTrue("$scene needs a complete label", results.isNotEmpty() && results.none { it.hasVisualOverflow })
+            }
         }
         val entries = areas.entries.toList()
         for (first in entries.indices) for (second in first + 1 until entries.size) {
@@ -231,10 +243,9 @@ class CloudHomeLayoutTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val resource = if (type == PetType.Cat) R.drawable.pet_cat_main else R.drawable.pet_dog_main
         val image = bounds("home_center_pet_${type.name}")
-        val cloud = bounds("home_cloud")
-        val clearance = if ((cloud.bottom - cloud.top) <= (cloud.right - cloud.left) * 1.4f) 0f else 4f
+        val clearance = 3f
         areas.forEach { (scene, area) ->
-            assertFalse("Visible $type pixels must avoid $scene's circular outline ($clearance dp clearance): $image / $area",
+            assertFalse("Visible $type pixels must avoid $scene's cloud touch area ($clearance dp clearance): $image / $area",
                 HomeArtworkAudit.visiblePixelsOverlapButtonOutline(context, resource, image, area, clearance))
         }
     }
@@ -248,9 +259,7 @@ class CloudHomeLayoutTest {
         verifyDecorativeOnly("home_cloud_artwork")
         rule.onNodeWithTag("home_center_pet_Cat").assertIsDisplayed()
         val artwork = bounds("home_cloud_artwork")
-        val alpha = HomeArtworkAudit.alphaBounds(
-            InstrumentationRegistry.getInstrumentation().targetContext, R.drawable.pastel_cloud_pet_app_frame)
-        val outline = HomeArtworkAudit.cloudOutline(artwork, alpha)
+        val outline = artwork
         val outlineRatio = width(outline).value / width(viewport).value
         assertTrue("Cloud opaque outline must occupy 95–98% of the available width: $outlineRatio",
             outlineRatio >= .95f - .003f && outlineRatio <= .98f + .003f)
@@ -261,7 +270,7 @@ class CloudHomeLayoutTest {
                 area.left >= cloud.left - .5.dp && area.right <= cloud.right + .5.dp &&
                     area.top >= cloud.top - .5.dp && area.bottom <= cloud.bottom + .5.dp)
         }
-        // Transparent corners may surround the circular controls; rendered pet pixels may not cover them.
+        // Transparent corners may frame the pet. Check the drawn lobes and badge separately.
         verifyPetPixelsAvoidControls(PetType.Cat, areas)
         assertTrue("Central pet stays inside the cloud",
             pet.left >= cloud.left && pet.right <= cloud.right && pet.top >= cloud.top && pet.bottom <= cloud.bottom)
@@ -305,7 +314,7 @@ class CloudHomeLayoutTest {
         val viewport = bounds("home_viewport")
         val actions = bounds("home_actions")
         val areas = sceneBounds()
-        verifyCircleHitAreas(areas)
+        verifyCloudHitAreas(areas)
         verifyReferenceComposition(areas)
         areas.forEach { (scene, area) ->
             rule.onNodeWithTag("scene_${scene.name}").assertIsDisplayed()
@@ -336,7 +345,7 @@ class CloudHomeLayoutTest {
         val viewport = bounds("home_viewport")
         val initialAreas = sceneBounds()
         val decoration = bounds("home_center_pet")
-        verifyCircleHitAreas(initialAreas)
+        verifyCloudHitAreas(initialAreas)
         verifyReferenceComposition(initialAreas)
         initialAreas.forEach { (scene, area) ->
             rule.onNodeWithTag("scene_${scene.name}").assertIsDisplayed()
@@ -346,8 +355,7 @@ class CloudHomeLayoutTest {
         }
         assertTrue("Reference cloud must fit before scrolling", bounds("home_cloud").bottom <= viewport.bottom + .5.dp)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val outline = HomeArtworkAudit.cloudOutline(bounds("home_cloud_artwork"),
-            HomeArtworkAudit.alphaBounds(context, R.drawable.pastel_cloud_pet_app_frame))
+        val outline = bounds("home_cloud_artwork")
         val outlineRatio = width(outline).value / width(viewport).value
         val gap = bounds("home_record").top - outline.bottom
         val report = StringBuilder().apply {
@@ -482,7 +490,7 @@ class CloudHomeLayoutTest {
         show(320, 720, fontScale = 2f)
         verifyHeaderAndPetSwitch()
         val originalActions = bounds("home_actions")
-        verifyCircleHitAreas(sceneBounds())
+        verifyCloudHitAreas(sceneBounds())
         HomeAnchorAudit.assertOrbit(bounds("home_cloud"), bounds("home_center_pet"), sceneBounds())
         verifyPetPixelsAvoidControls(PetType.Cat, sceneBounds())
         PetScene.entries.forEach { scene ->
@@ -517,12 +525,8 @@ class CloudHomeLayoutTest {
             appendLine("petSwitch=${bounds("home_pet_switch")}")
             PetType.entries.forEach { type -> appendLine("pet${type.name}=${bounds("pet_${type.name}")}") }
             val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val cloudSource = HomeArtworkAudit.alphaBounds(context, R.drawable.pastel_cloud_pet_app_frame)
-            val artwork = bounds("home_cloud_artwork")
-            val bodyAndTail = (artwork.bottom - artwork.top).value / width(artwork).value < 1.4f
-            val outline = HomeArtworkAudit.cloudOutline(artwork, cloudSource, bodyAndTail)
-            appendLine("cloudRendering=${if (bodyAndTail) "body-and-tail" else "expanded-fit"}")
-            appendLine("cloudAlpha240Source=$cloudSource")
+            val outline = bounds("home_cloud_artwork")
+            appendLine("cloudRendering=compose-path")
             appendLine("cloudOpaqueOutline=$outline")
             appendLine("cloudOpaqueWidthRatio=${width(outline).value / width(bounds("home_viewport")).value}")
             appendLine("cloudOpaqueToRecordGap=${bounds("home_record").top - outline.bottom}")
@@ -576,19 +580,15 @@ internal object HomeAnchorAudit {
             assertEquals("$left and $right mirror around the pet", 1f, a.first + b.first, .008f)
             assertTrue("$left and $right keep paired diagonal heights, allowing contour safety",
                 abs(a.second - b.second) <= .02f)
-            val wideX = if (left == PetScene.Door) .24f else .26f
-            assertEquals("$left uses the restored horizontal spread", wideX, a.first, .006f)
-            assertEquals("$right uses the restored horizontal spread", 1f - wideX, b.first, .006f)
+            assertTrue("$left stays inset from the rim, clear of the pet", a.first in .18f.. .21f)
+            assertTrue("$right stays inset from the rim, clear of the pet", b.first in .79f.. .82f)
         }
         val door = centers.getValue(PetScene.Door)
         val meal = centers.getValue(PetScene.Meal)
         val alone = centers.getValue(PetScene.Alone)
         val held = centers.getValue(PetScene.Held)
-        val ordinaryMode = (cloud.bottom - cloud.top) <= (cloud.right - cloud.left) * 1.4f
-        val upperRange = if (ordinaryMode) .38f.. .416f else .33f.. .38f
-        val lowerRange = if (ordinaryMode) .680f.. .740f else .72f.. .79f
-        assertTrue("Upper diagonal anchors follow the mode's orbit", door.second in upperRange)
-        assertTrue("Lower diagonal anchors follow the mode's orbit", alone.second in lowerRange)
+        assertTrue("Upper clouds stay on the top arc", door.second in .25f.. .415f)
+        assertTrue("Lower clouds stay on the bottom arc", alone.second in .68f.. .815f)
         assertTrue("The meal anchor remains above both upper diagonals", meal.second < door.second - .01f)
         assertTrue("Upper diagonals stay above the central pet", door.second < petCenter.second - .10f)
         assertTrue("Lower diagonals stay below the central pet", alone.second > petCenter.second + .10f)
@@ -641,7 +641,7 @@ internal object HomeArtworkAudit {
         }
     }
 
-    /** Fit-map visible source cells against the circular button and the requested clearance. */
+    /** Compare the real lobe path and badge with visible fur, in pet source pixel coordinates. */
     fun visiblePixelsOverlapButtonOutline(context: Context, resource: Int, image: DpRect, clickArea: DpRect,
         clearance: Float = 4f): Boolean {
         val source = sourcePixels(context, resource)
@@ -651,21 +651,26 @@ internal object HomeArtworkAudit {
         check(fit > 0f)
         val left = image.left.value + (imageWidth - source.width * fit) / 2f
         val top = image.top.value + (imageHeight - source.height * fit) / 2f
-        val centerX = (clickArea.left.value + clickArea.right.value) / 2f
-        val centerY = (clickArea.top.value + clickArea.bottom.value) / 2f
-        val radius = minOf((clickArea.right - clickArea.left).value,
-            (clickArea.bottom - clickArea.top).value) / 2f + clearance
-        val xStart = floor((centerX - radius - left) / fit).toInt().coerceIn(0, source.width)
-        val xEnd = ceil((centerX + radius - left) / fit).toInt().coerceIn(0, source.width)
-        val yStart = floor((centerY - radius - top) / fit).toInt().coerceIn(0, source.height)
-        val yEnd = ceil((centerY + radius - top) / fit).toInt().coerceIn(0, source.height)
+        val xStart = floor((clickArea.left.value - clearance - left) / fit).toInt().coerceIn(0, source.width)
+        val xEnd = ceil((clickArea.right.value + clearance - left) / fit).toInt().coerceIn(0, source.width)
+        val yStart = floor((clickArea.top.value - clearance - top) / fit).toInt().coerceIn(0, source.height)
+        val yEnd = ceil((clickArea.bottom.value + clearance - top) / fit).toInt().coerceIn(0, source.height)
+        if (xEnd <= xStart || yEnd <= yStart) return false
+        val width = (clickArea.right - clickArea.left).value / fit
+        val height = (clickArea.bottom - clickArea.top).value / fit
+        val outline = scenePath(Size(width, height)).asAndroidPath().apply {
+            addCircle(width - 19.5f / fit, 13.5f / fit, 10.5f / fit, Path.Direction.CW)
+            offset((clickArea.left.value - left) / fit, (clickArea.top.value - top) / fit)
+        }
+        val expanded = Path()
+        Paint().apply {
+            style = Paint.Style.FILL_AND_STROKE
+            strokeWidth = 2f * clearance / fit
+            getFillPath(outline, expanded)
+        }
+        val occupied = Region().apply { setPath(expanded, Region(xStart, yStart, xEnd, yEnd)) }
         for (y in yStart until yEnd) for (x in xStart until xEnd) {
-            // Include low-opacity fur edges, rather than only the alpha>=240 measurement bounds.
-            if (Color.alpha(source.colors[y * source.width + x]) >= 16) {
-                val dx = centerX - centerX.coerceIn(left + x * fit, left + (x + 1) * fit)
-                val dy = centerY - centerY.coerceIn(top + y * fit, top + (y + 1) * fit)
-                if (dx * dx + dy * dy < radius * radius) return true
-            }
+            if (Color.alpha(source.colors[y * source.width + x]) >= 16 && occupied.contains(x, y)) return true
         }
         return false
     }
@@ -705,20 +710,5 @@ internal object HomeArtworkAudit {
         val top = image.top + ((imageHeight - source.height * fit) / 2f).dp
         return DpRect(left + (source.left * fit).dp, top + (source.top * fit).dp,
             left + (source.right * fit).dp, top + (source.bottom * fit).dp)
-    }
-
-    fun cloudOutline(image: DpRect, source: HomeSourceAlpha, bodyAndTail: Boolean = true): DpRect {
-        if (!bodyAndTail) return fitOpaqueBounds(image, source)
-        val width = (image.right - image.left).value
-        val height = (image.bottom - image.top).value
-        // Normal cloud rendering retains every source row, with the faint bottom tail in 8dp.
-        val split = minOf(1210, source.height - 1)
-        val tail = minOf(8f, height / 2f)
-        fun y(row: Int): Float = if (row <= split) row.toFloat() / split * (height - tail)
-            else height - tail + (row - split).toFloat() / (source.height - split) * tail
-        return DpRect(image.left + (source.left.toFloat() / source.width * width).dp,
-            image.top + y(source.top).dp,
-            image.left + (source.right.toFloat() / source.width * width).dp,
-            image.top + y(source.bottom).dp)
     }
 }

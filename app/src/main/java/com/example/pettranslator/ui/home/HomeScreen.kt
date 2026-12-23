@@ -2,43 +2,35 @@ package com.example.pettranslator.ui.home
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import kotlin.math.roundToInt
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.math.ceil
 import com.example.pettranslator.R
 import com.example.pettranslator.domain.*
@@ -54,6 +46,7 @@ fun HomeScreen(
         .background(Brush.verticalGradient(listOf(Color(0xFFFFEAF4), Color(0xFFE9F2FF), Color(0xFFF4ECFF), Blush)))) {
         val viewport = maxHeight
         val scale = LocalDensity.current.fontScale
+        val sceneText = rememberTextMeasurer()
         SubcomposeLayout(Modifier.widthIn(max = 600.dp).fillMaxWidth().align(Alignment.TopCenter)
             .verticalScroll(rememberScrollState())) { constraints ->
             val childConstraints = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
@@ -61,7 +54,11 @@ fun HomeScreen(
                 HomeHero((viewport.value * .21f + 2f).coerceIn(114f, 152f).dp)
             }.single().measure(childConstraints)
             val dimensions = HomeResponsiveDimensions.resolve((viewport.toPx() - hero.height) / density,
-                scale, constraints.maxWidth / density)
+                scale, constraints.maxWidth / density) { scene, width ->
+                val textWidth = ((width.dp - SceneLabelInset * 2).roundToPx() - 1).coerceAtLeast(1)
+                sceneText.measure(scene.title, SceneLabelStyle,
+                    constraints = Constraints(maxWidth = textWidth)).size.height / density
+            }
             val modules = subcompose("modules") { HomeSelectionModules(state, onPet, onScene, dimensions) }
                 .single().measure(childConstraints)
             layout(constraints.maxWidth, hero.height + modules.height) {
@@ -108,43 +105,28 @@ private fun HomeCloud(state: HomeUiState, onScene: (PetScene) -> Unit,
         BoxWithConstraints(Modifier.fillMaxSize().testTag("home_cloud")) {
             val contentWidth = maxWidth
             val contentHeight = maxHeight
-            if (sizes.expandedCloud) {
-                // Extend the cloud silhouette for accessibility fonts; keep the supplied image undistorted.
-                val shape = remember { GenericShape { size, _ ->
-                    val radius = size.width * .20f
-                    addRoundRect(androidx.compose.ui.geometry.RoundRect(
-                        androidx.compose.ui.geometry.Rect(radius * .35f, 0f, size.width - radius * .35f, size.height),
-                        androidx.compose.ui.geometry.CornerRadius(radius)))
-                    val count = (size.height / (radius * 1.7f)).toInt().coerceAtLeast(2)
-                    repeat(count) { index ->
-                        val y = radius + (size.height - 2f * radius) * index / (count - 1)
-                        addOval(androidx.compose.ui.geometry.Rect(0f, y - radius, radius * 2f, y + radius))
-                        addOval(androidx.compose.ui.geometry.Rect(size.width - radius * 2f, y - radius, size.width, y + radius))
-                    }
-                } }
-                Box(Modifier.matchParentSize().shadow(10.dp, shape,
-                    ambientColor = Pink.copy(alpha = .25f), spotColor = Blue.copy(alpha = .25f))
-                    .background(Brush.verticalGradient(listOf(Color(0xFFFFFAFE), Color(0xFFF6F2FF))), shape))
-            }
-            if (sizes.expandedCloud) {
-                Image(painterResource(R.drawable.pastel_cloud_pet_app_frame), contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.matchParentSize().testTag("home_cloud_artwork"))
-            } else {
-                CloudBackdrop(Modifier.matchParentSize().testTag("home_cloud_artwork"))
-            }
             val titleHeight = with(LocalDensity.current) { 26.sp.toDp() }
-            Text("它现在在哪里？", color = Ink, fontSize = 18.sp, lineHeight = 26.sp,
-                fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.offset(y = sizes.titleY.dp - titleHeight / 2)
-                    .fillMaxWidth().testTag("home_scene_title"))
+            val titleTop = sizes.titleY.dp - titleHeight / 2
+            val backdropTop = (titleTop - 10.dp).coerceAtLeast(0.dp)
+            CloudBackdrop(Modifier.align(Alignment.TopCenter).offset(y = backdropTop)
+                .fillMaxWidth(.976f).height(contentHeight - backdropTop - 10.dp)
+                .testTag("home_cloud_artwork"))
+            Row(Modifier.offset(y = titleTop).fillMaxWidth().testTag("home_scene_title"),
+                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                val showStars = contentWidth > with(LocalDensity.current) { 126.sp.toDp() } + 42.dp
+                if (showStars) SceneSparkle()
+                Text("它现在在哪里？", color = Ink, fontSize = 18.sp, lineHeight = 26.sp,
+                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                if (showStars) SceneSparkle()
+            }
             Box(Modifier.fillMaxSize().selectableGroup().testTag("scene_orbit")) {
-                PetScene.entries.forEachIndexed { index, scene ->
-                    val island = sizes.islands[index]
+                PetScene.entries.forEach { scene ->
+                    val island = sizes.islands.getValue(scene)
                     SceneChoice(scene, state.scene == scene, { onScene(scene) },
-                        Modifier.offset(contentWidth * island.xFraction - (island.diameter / 2).dp,
-                            contentHeight * island.yFraction - (island.diameter / 2).dp)
-                            .size(island.diameter.dp), 2f, (island.diameter * .48f).coerceIn(28f, 44f))
+                        Modifier.offset(contentWidth * island.xFraction - island.width.dp / 2,
+                            contentHeight * island.yFraction - island.height.dp / 2)
+                            .size(island.width.dp, island.height.dp))
                 }
             }
             Box(Modifier.offset((contentWidth - sizes.centerPetWidth.dp) / 2,
@@ -157,26 +139,6 @@ private fun HomeCloud(state: HomeUiState, onScene: (PetScene) -> Unit,
                         .align(Alignment.Center).testTag("home_center_pet_${state.pet.name}"))
             }
         }
-    }
-}
-
-@Composable
-private fun CloudBackdrop(modifier: Modifier) {
-    val artwork = ImageBitmap.imageResource(R.drawable.pastel_cloud_pet_app_frame)
-    Canvas(modifier) {
-        // All source rows remain visible. Only the diffuse bottom glow is compacted;
-        // the complete cloud contour gets the available width without a crop.
-        val split = minOf(1210, artwork.height - 1)
-        val width = size.width.roundToInt()
-        val height = size.height.roundToInt()
-        val tail = minOf(8.dp.toPx().roundToInt(), height / 10).coerceAtLeast(1)
-        val body = height - tail
-        drawImage(artwork, srcSize = IntSize(artwork.width, split),
-            dstSize = IntSize(width, body), filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
-        drawImage(artwork, srcOffset = IntOffset(0, split),
-            srcSize = IntSize(artwork.width, artwork.height - split),
-            dstOffset = IntOffset(0, body), dstSize = IntSize(width, tail),
-            filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
     }
 }
 
@@ -299,71 +261,45 @@ private fun sceneArtwork(scene: PetScene): Int = when (scene) {
     PetScene.Unknown -> R.drawable.scene_unknown
 }
 
-@Composable
-private fun SceneChoice(scene: PetScene, selected: Boolean, onClick: () -> Unit, modifier: Modifier,
-    iconTextGap: Float, iconSize: Float) {
-    val tint by animateColorAsState(if (selected) Color(0xFFFFE7F2) else Color(0xFFF7F5FF), label = "sceneTint")
-    val shape = remember { GenericShape { size, _ -> addPath(sceneCloudPath(size)) } }
-    Box(modifier.testTag("scene_${scene.name}")
-        .shadow(if (selected) 5.dp else 4.dp, shape,
-            ambientColor = Color(0xFFBBA6BB).copy(alpha = .14f),
-            spotColor = Color(0xFF8B7592).copy(alpha = .18f))
-        .clip(shape)
-        .background(Brush.verticalGradient(listOf(Color.White, Color(0xFFFFFCFD), tint)))
-        .border(if (selected) 1.5.dp else 1.dp,
-            if (selected) Color(0xFFF1A0C5) else Color(0xFFE8DFEF), shape)
-        .drawWithCache {
-            val inset = 3.dp.toPx()
-            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
-            val highlight = Brush.verticalGradient(listOf(Color.White, Color(0xFFFFFEFF), Color(0xFFF1E4EB)))
-            val highlightPath = sceneCloudPath(Size((size.width - 2f * inset).coerceAtLeast(0f),
-                (size.height - 2f * inset).coerceAtLeast(0f))).apply { translate(Offset(inset, inset)) }
-            onDrawWithContent {
-                drawPath(highlightPath, highlight, style = stroke)
-                drawContent()
-            }
-        }
-        .selectable(selected, role = Role.RadioButton, onClick = onClick),
-        contentAlignment = Alignment.Center) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val diameter = maxWidth
-            val labelHeight = with(LocalDensity.current) { 16.sp.toDp() }
-            // Long labels sit in the widest part of the circle, above the curved lower edge.
-            val labelTop = (diameter * if (scene.title.length >= 4) .60f else .64f) - labelHeight / 2
-            val pictureSize = minOf(iconSize.dp, (labelTop - 6.dp).coerceAtLeast(12.dp))
-            Image(painterResource(sceneArtwork(scene)), null, contentScale = ContentScale.Fit,
-                modifier = Modifier.align(Alignment.TopCenter)
-                    .offset(y = labelTop - pictureSize - iconTextGap.dp)
-                    .size(pictureSize).clearAndSetSemantics {})
-            Text(scene.title, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
-                color = Ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.offset(y = labelTop).fillMaxWidth().padding(horizontal = 4.dp))
-        }
-    }
-}
+private val SceneLabelInset = 5.dp
+private val SceneLabelStyle = TextStyle(
+    fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+)
 
-/** Rounded, unequal cloud lobes stay inside the old circle, retaining its conservative collision bounds. */
-private fun sceneCloudPath(size: Size): Path {
-    val radius = size.minDimension / 2f
-    val points = List(96) { index ->
-        val angle = 2.0 * PI * index / 96
-        val ripple = .96 + .032 * cos(8.0 * angle + PI) + .008 * cos(3.0 * angle - .65)
-        // Labels occupy the lower half, including wrapped accessibility text; retain its old circular safety arc.
-        val labelBand = ((sin(angle) + .08) / .30).coerceIn(0.0, 1.0)
-        val blend = labelBand * labelBand * (3.0 - 2.0 * labelBand)
-        val outline = ripple + (1.0 - ripple) * blend
-        Offset(size.width / 2f + (radius * outline * cos(angle)).toFloat(),
-            size.height / 2f + (radius * outline * sin(angle)).toFloat())
-    }
-    return Path().apply {
-        val start = (points.last() + points.first()) / 2f
-        moveTo(start.x, start.y)
-        points.forEachIndexed { index, point ->
-            val midpoint = (point + points[(index + 1) % points.size]) / 2f
-            // Every control point is inside the old circle, so the quadratic curves are too.
-            quadraticTo(point.x, point.y, midpoint.x, midpoint.y)
+@Composable
+private fun SceneChoice(scene: PetScene, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val tint by animateColorAsState(if (selected) Color(0xFFFFD7E9) else Color(0xFFEDE5FF), label = "sceneTint")
+    val interaction = remember { MutableInteractionSource() }
+    val bottomPadding = maxOf(7.dp, with(LocalDensity.current) { 6.sp.toDp() })
+    Box(modifier.testTag("scene_${scene.name}")
+        .selectable(selected, interactionSource = interaction, indication = null,
+            role = Role.RadioButton, onClick = onClick)
+        .sceneCloud(selected, tint)) {
+        Column(Modifier.fillMaxSize().clip(SceneCloudShape).indication(interaction, ripple())
+            .padding(horizontal = SceneLabelInset)
+            .padding(top = if (scene == PetScene.Meal) 4.dp else 7.dp, bottom = bottomPadding),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            // The window and house PNGs have more transparent padding on their left.
+            val imageOffset = when (scene) {
+                PetScene.Door, PetScene.Alone -> (-3).dp
+                else -> 0.dp
+            }
+            // Only the window and bowl assets contain stray pixels from the next illustration.
+            val cleanEdge = if (scene == PetScene.Door || scene == PetScene.Meal) {
+                Modifier.drawWithContent {
+                    clipRect(left = size.width * .02f, bottom = size.height * .94f) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+            } else Modifier
+            Image(painterResource(sceneArtwork(scene)), null, contentScale = ContentScale.Fit,
+                modifier = Modifier.weight(1f).fillMaxWidth(.73f).offset(x = imageOffset)
+                    .wrapContentSize().then(cleanEdge))
+            Text(scene.title, modifier = Modifier.fillMaxWidth(), style = SceneLabelStyle,
+                color = if (selected) Color(0xFFC82974) else Ink)
         }
-        close()
+        if (selected) SceneCheck(Modifier.align(Alignment.TopEnd))
     }
 }
 
